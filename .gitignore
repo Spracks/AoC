@@ -1,6 +1,7 @@
 # AoC asks that puzzle inputs and puzzle text not be shared publicly
 input.txt
 example*.txt
+part2_example.txt
 answers.json
 
 # secrets
