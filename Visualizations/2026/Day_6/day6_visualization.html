@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Day 6 Light Grid Search</title>
-<meta name="claude:search" content="An animated walkthrough of an Advent of Code 2026 Day 6 solution. Part 1 floods a square grid of lights from each corner with breadth-first search and intersects the four diagonals to find the middle light. Part 2 builds coordinates from two distance fields, then turns and mirrors the grid over a map until three known lights line up. Dark canvas animation with play, step and scrub controls.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Martian+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -813,9 +812,7 @@ function start(saved){
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { curScene = -1; });
   requestAnimationFrame(now => { lastT = now; frame(now); });
 }
-const hot = window.claude && window.claude.hot;
-if (hot && hot.snapshot) hot.snapshot(() => ({ part, dsKey, t }));
-if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+start({});
 })();
 </script>
 </body>
