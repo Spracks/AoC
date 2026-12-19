@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Day 7 Target lock</title>
+<meta name="claude:search" content="A full-screen animated star-chart view of an Advent of Code 2026 Day 7 Part 2 solution. Known points sweep in, then highlighted points fire beams that place each inferred point, pending points wait as hollow rings until a closing loop locks a whole group, and the view finally zooms in on X. Dark futuristic spacecraft navigation display with glowing points, a thin HUD, and play, scrub and speed controls.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{
+  /* layout: one full-bleed chart canvas; a thin HUD floats in the four corners; transport along the bottom edge.
+     one visual world: a dark navigation display. */
+  color-scheme: dark;
+  --void:#03070f;
+  --line:#16304a;
+  --ice:#dcebff;
+  --beam:#5fe1ff;
+  --solve:#a594ff;
+  --pending:#ffb44d;
+  --target:#ff4d76;
+  --muted:#6f8fb0;
+  --display:"Chakra Petch", "Segoe UI", system-ui, sans-serif;
+  --mono:"JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--void);color:var(--ice);font-family:var(--display);font-size:14px;line-height:1.4;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1px solid var(--beam);outline-offset:3px}
+#stage{position:relative;height:100%;overflow:hidden;background:radial-gradient(ellipse at 50% 42%, #0a1a30 0%, #050c18 55%, var(--void) 100%)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:absolute;pointer-events:none;text-transform:uppercase;letter-spacing:.16em}
+.tl{left:22px;top:16px}
+.tr{right:22px;top:16px;text-align:right;display:flex;gap:26px}
+.bl{left:66px;right:22px;bottom:104px;display:flex;flex-direction:column;gap:3px;max-width:300px}
+@media (max-aspect-ratio: 3/2){.bl{left:22px;bottom:62px;max-width:900px}}
+.kick{font-size:10.5px;color:var(--muted);margin:0}
+h1{font-weight:500;font-size:22px;letter-spacing:.22em;margin:1px 0 0;color:var(--ice)}
+h1 b{font-weight:600;color:var(--target)}
+.stat{display:flex;flex-direction:column;align-items:flex-end}
+.stat span{font-size:10px;color:var(--muted)}
+.stat b{font-family:var(--mono);font-weight:500;font-size:20px;letter-spacing:.04em;font-variant-numeric:tabular-nums;color:var(--ice)}
+.stat.p b{color:var(--pending)}
+#phase{font-size:11px;color:var(--beam);margin:0}
+#caption{margin:0;font-size:13.5px;letter-spacing:.04em;text-transform:none;color:#b9cde6;max-width:78ch;text-wrap:balance}
+#read{margin:3px 0 0;font-family:var(--mono);font-size:11.5px;letter-spacing:0;text-transform:none;color:var(--muted);min-height:2.8em}
+#read b{font-weight:500;color:var(--ice)}
+#tip{position:absolute;pointer-events:none;font-family:var(--mono);font-size:11px;background:rgba(3,7,15,.92);border:1px solid var(--line);padding:4px 8px;white-space:nowrap;display:none;color:var(--ice)}
+#tip i{font-style:normal;color:var(--muted)}
+
+.transport{position:absolute;left:22px;right:22px;bottom:14px;display:flex;align-items:center;gap:14px}
+.pb{width:34px;height:34px;border:1px solid var(--line);display:grid;place-items:center;border-radius:50%;background:rgba(3,7,15,.6);flex:none}
+.pb:hover{border-color:var(--beam)}
+.pb svg{width:13px;height:13px;fill:var(--ice)}
+#track{position:relative;flex:1;height:22px;cursor:pointer;touch-action:none}
+#track::before{content:"";position:absolute;left:0;right:0;top:10px;height:2px;background:var(--line)}
+#fill{position:absolute;left:0;top:10px;height:2px;width:0;background:var(--beam);box-shadow:0 0 8px var(--beam)}
+.mark{position:absolute;top:6px;width:1px;height:10px;background:var(--muted)}
+#clock{font-family:var(--mono);font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;flex:none}
+.speed{display:flex;gap:2px;flex:none}
+.speed button{font-family:var(--mono);font-size:11px;padding:5px 9px;color:var(--muted);border:1px solid transparent}
+.speed button:hover{color:var(--ice)}
+.speed button[aria-pressed="true"]{color:var(--beam);border-color:var(--line)}
+@media (max-width: 720px){
+  .tr{gap:14px}
+  .stat b{font-size:15px}
+  h1{font-size:17px}
+  .tr .c{display:none}
+  .speed button{padding:5px 6px}
+}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" aria-label="Animated chart of points being located one inference at a time, ending on X"></canvas>
+  <div class="hud tl">
+    <p class="kick">Advent of Code 2026 · Day 07 · Part 2</p>
+    <h1>Locate <b>X</b></h1>
+  </div>
+  <div class="hud tr">
+    <div class="stat"><span>Fixed</span><b id="nFix">0</b></div>
+    <div class="stat p"><span>Pending</span><b id="nPen">0</b></div>
+    <div class="stat c"><span>Clues used</span><b id="nClue">0</b></div>
+  </div>
+  <div class="hud bl">
+    <p id="phase">01 · Anchors</p>
+    <p id="caption"></p>
+    <p id="read"></p>
+  </div>
+  <div class="transport">
+    <button class="pb" id="play" aria-label="Pause"><svg viewBox="0 0 16 16"><path id="playIcon" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg></button>
+    <div id="track" aria-hidden="true"><div id="fill"></div></div>
+    <span id="clock"></span>
+    <div class="speed" role="group" aria-label="Speed">
+      <button data-speed="0.5" aria-pressed="false">0.5×</button>
+      <button data-speed="1" aria-pressed="true">1×</button>
+      <button data-speed="2" aria-pressed="false">2×</button>
+      <button data-speed="4" aria-pressed="false">4×</button>
+    </div>
+  </div>
+  <div id="tip"></div>
+</div>
+
+<script>
+(() => {
+const D = {"lines":["CDBDJ is between QWGCP and DDWHCV","BKJQKF is between DDGT and KSPTW","WHRR is +168,+168 from TRKHC","DJTRJG is between KRTRP and NG","NVT is -166,+34 from RTDK","CRWPTC is +113,+84 from MDS","BT is between DDFTMS and K","PMNFQD is between VPWMJK and MG","DCGFT is +81,-133 from VCNR","BWSHG is between CKN and BPTC","JKD is at 18812,19038","D is between WPV and QGJ","JGMVB is +132,+37 from KGJHH","JCRQG is -11,+26 from CJR","VFS is between GGG and WKNNTH","DNWPPK is +8,-306 from TQ","PBV is between DPGNFN and TRHMBJ","CJDK is between CC and MDS","PGH is between BBHDW and NPSJ","CRMJR is between HK and FSWBTT","GBPQ is at 18783,19201","VWKFNB is -61,+128 from RCN","MCJHW is +216,+23 from CWS","QQM is between TW and RWDV","SMQTH is between HGH and GKT","HBHQPC is between RJN and PRCBP","PWVPN is between DJKN and FD","KCB is between WMWWHP and VCNS","DJT is between KFFKF and PHTTMQ","QHRV is between KKDJVD and BNCM","PGVSPP is between WJTBTR and VTDM","VGRQG is +30,+200 from JQWRKV","TWWRVR is between NMQF and DGWMM","DWGRQ is +74,+19 from DWR","DGF is +139,-25 from NF","GSHVJD is -119,-173 from VRV","NDMHSH is at 12055,10259","GK is at 18911,19083","FMCBR is at 10444,9995","DJTRJG is between ST and NG","GKT is -71,+263 from BQGQJV","PV is between CWFD and HC","TW is +189,+141 from FQGJD","KSPKRV is between GDHRW and THWQW","CPSJ is +76,+103 from TWPKW","KK is between HN and GWPS","BT is +259,-8 from FWP","WPR is between HCTVS and DD","TJVPQ is at 18961,19767","QJKP is +229,+102 from RNMN","BFJJFG is at 19232,19655","DMVFHM is +216,+23 from CWS","KRTRP is between QQM and NWGWGQ","RBHHFN is between RPDBN and BRCTWG","PF is -40,-124 from DRQ","SF is -56,+379 from THWQW","FSHRDS is at 18592,19229","N is between R and PFMRJ","CNQDRR is -154,-119 from NP","TMNB is between SW and JTP","MQHC is +27,+259 from HJPPGF","NRM is between HPPSKR and KBM","T is between KMSJGN and S","DQBFJ is between DBC and DKVQW","DDPQT is at 10320,9768","NFCNK is between VSPVQH and BPRS","PTHDG is between HC and CWFD","CJR is +248,-228 from WDTN","KDTBR is +213,-4 from VSGTVN","DJKN is +37,+224 from PK","GTKMT is -220,-62 from NDQK","JSR is between VWKFNB and WCGJWN","QJFP is between DH and VJKJKC","PSBK is between BQM and JNR","VVS is +64,-194 from FQ","SFB is at 10956,10355","HJ is -41,-11 from NWGWGQ","MHQPV is +222,-227 from GDQHPH","MM is +253,+286 from T","RKB is between VJMHPB and KPNWC","JWRFW is at 19203,19419","BBDNT is between NWNQG and SPBJJ","CGPHWJ is between CS and DVR","RM is -9,+109 from QQP","PMQSKS is between HQR and KDFS","QWKJ is between NKJKD and RNK","CJJW is -21,-250 from SWT","KC is -113,-45 from NCPG","RJP is +64,+129 from V","FWGN is between QDGQV and FWP","GD is between KQFSGS and BMGN","HMN is +113,+348 from RMSR","WPW is between GRHQ and DCTKSJ","VTD is between BKVH and FTW","QS is between SCDHD and JMHWDG","VM is +85,-13 from PFBS","VVCBV is at 19143,19510","DGRF is between M and FMSC","KHJGNB is +267,+46 from VP","QDHVPW is -94,-118 from NDVMK","VJW is +187,+92 from DN","MD is -148,-7 from GFRDNC","CGPHWJ is between TJVPQ and DVR","KHWJJ is at 10452,9722","CGCP is at 11634,10055","CSTDBC is +222,-227 from GDQHPH","QJRB is between BM and TNT","KM is -64,+3 from QT","TS is between QDQ and WBD","WMTDC is between JWRFW and GVR","CH is between FDSD and NBRMV","RBKS is between JDBJ and SFBBF","WRBVHT is -259,+130 from FP","PBV is between TRHMBJ and BHJ","BBHDW is at 10817,10570","SPMBT is +68,+90 from MJVK","KHJGNB is between SSDPDT and DKVRKM","VR is -124,+369 from CGCP","PM is between PK and JTRVN","WHCKFM is between JR and HWVHKH","DPPHKH is +49,+87 from JJTCVT","KRCT is -35,+53 from MWRD","GJVNR is +103,-4 from DWHKJ","SHFMMW is between SPPB and BRMP","JHW is +112,-203 from FCHRVC","DWMPS is +180,+280 from QVDTC","KFFKF is at 19411,19776","NBRMV is -30,-92 from QMH","RKSJ is between RMNKJP and FSHRDS","TGQVFK is at 11292,9491","WSB is between PN and FMFJD","NPSJ is at 11035,10392","NVB is between SRNRHQ and BGW","KNRHT is between RRHGFB and GDBV","BWVKG is -45,+73 from GNPN","PNCRFT is -187,-92 from QGMPJJ","GRB is at 11124,10370","VDFS is -84,-92 from THF","RBHSV is between GCHRQM and TMJF","KMSJGN is between DGRF and CVK","RMKSQ is -389,-52 from JTVPB","NDJ is at 19175,18799","DRQ is -113,-45 from NCPG","BRJ is between RRHGFB and GDBV","PFGT is at 10405,10595","RKNT is between VCTNJ and GKRJS","KCTC is at 10234,10419","NPHVHS is between BDNPJT and RM","MCJHW is between GQTHMR and DR","QGJ is at 11573,10095","WWFM is +365,+298 from FQFSK","VN is +194,-123 from VMJGP","PM is +102,-85 from JTP","MJJG is at 19051,18910","WBRPQF is +121,+197 from HTNWK","NQMB is at 19877,19131","HW is +34,-282 from VVQMK","PVMMBH is +197,-64 from RWDV","KPD is at 10792,9911","HFBMBM is -33,+62 from VFSQ","M is +205,+74 from JHGHSJ","J is at 11565,10596","QB is -172,-9 from FHHFGG","SWTJPV is +417,-107 from WN","FT is between NNS and TKT","JC is -188,+10 from GRHQ","WFCH is between QMH and WTTBFB","KBSVKF is +12,-199 from NWQP","WHPF is at 18694,18938","PP is between GR and NF","VVB is between WCSFM and VMF","DMVFHM is +107,+230 from KTM","KHRHQC is at 19150,19028","SKB is +20,-80 from KBFVR","QW is between KBBJNR and GJKPJP","CMW is at 11134,10360","FQGJD is between KFF and VQJD","BFMT is at 19601,19741","VMKH is at 19296,18082","PS is at 9949,11169","TMTS is -220,-62 from NDQK","FVBT is +77,+353 from NDVMK","TWJHT is +156,+61 from VFQP","TJFSK is +287,-74 from Q","TTSM is -158,+23 from GHGWVQ","KV is at 19091,19582","HS is between WHRR and CKKK","VWDVG is between MDS and BBT","WRBVHT is -259,+130 from SR","STJFSC is -81,-106 from NWTBMN","VSGTVN is between GSRH and MJH","HPPSKR is between PNCRFT and DN","GWCNV is at 19365,19722","DD is between DDFTMS and K","QHCTTJ is +40,+39 from GVR","TN is at 11521,10758","TFDNQ is between NFQF and MGKM","WD is +205,-174 from VBP","QTFJW is between RKNT and WQV","VBKK is between MMCDJ and JT","WBF is +63,-128 from SNCT","NMQF is -111,-133 from RPDBN","VTDM is -48,+137 from VPWMJK","GTW is between PGQK and GNSMFP","KSPTW is +68,+230 from FMHRSC","VGRQG is +30,+200 from VCTJS","TRNFQH is at 9721,11247","WMQMH is between RGW and JJTCVT","QKWB is between RD and RJN","HBHQPC is between RGW and PRCBP","QJFP is between TWMJJ and JJDDW","MSSPMW is +126,-168 from VWKFNB","JVHCB is -91,+108 from GNMTS","RFJT is -27,-181 from CFMC","RCRTR is +148,-261 from CCBW","TWK is +148,-96 from BMGN","FHCB is -19,+39 from WM","WDVP is -116,-136 from BBT","KN is between QPCCTF and GPTSVB","MMCDJ is +116,-180 from KKT","SC is +47,-2 from SRK","DQK is at 11071,10652","JRM is between CCRMKQ and WCGJWN","BDR is between WC and BQTM","BPRS is between GDK and JPP","VQHS is between FBV and QN","FBV is between KNQ and PPNRTT","QKN is between TRNFQH and P","FNT is -15,-28 from BD","SMDKWH is between PCBMF and JRVC","WQGGG is at 18278,18797","JVDDH is between RCRTR and MVJTT","FM is between SQPHN and TFDNQ","KRCT is at 18984,19597","WWQQNK is between MQNR and HWFGD","VTMP is -376,+116 from WDTN","JGBFF is between KQ and KRR","DTKB is between PJGBM and PR","DKJKT is +54,-108 from CFMC","THD is +6,-213 from SSKG","VHVSSC is between GRT and BPJB","WNDJQ is between JSKNVB and GJRC","VNNKQ is at 19579,18094","WPV is at 10941,9789","KSV is -70,+6 from BQV","KDFS is at 10776,10240","KBSVKF is between DW and FNT","FTW is between MHQPV and DQ","CSSD is -67,-137 from JVR","KHJGNB is between DKVRKM and BNPQ","WD is between RD and TVDDB","HWTRT is between DJT and JHW","DDRMJ is -133,+102 from TFTCR","QJK is between QQ and QKN","WHGHTF is at 19136,18845","CC is between VJKJKC and HPVBHC","VQJD is +34,-282 from VVQMK","FPTNF is between DWG and KPDPN","SV is at 10029,10858","GBPQ is between GV and CGSGN","VFTCNP is between BCFFK and QTGQKB","MDSRH is between KVJRK and CS","NRM is between MDNKG and RKRD","WFCH is +63,-48 from BKFTH","JVHCB is -91,+108 from HHS","BQTM is +50,-245 from SMGTKC","DQBFJ is at 19063,19877","JF is +124,-59 from DR","DJ is -243,+49 from NBFPB","GDK is between DDPQT and NBBK","R is between RQC and PJ","PTM is +291,+240 from WCVTRM","NBBK is at 10314,9806","FKTPF is between JNGP and RBW","NCCJT is -250,-42 from PGJGH","FQFSK is +82,+76 from KSV","SDHDB is between BQGQJV and SMPJ","MGM is +170,-50 from KQ","MNBK is -82,+84 from GNF","CHMCC is +346,+202 from WBT","FMFJD is +180,+280 from QVDTC","NNWHVR is -132,+268 from BDR","FP is between RKRD and MDNKG","WTDW is between GNQGV and BW","BBGW is -11,-15 from PHN","SHGJR is +94,-143 from SPPB","VMF is -100,+192 from BST","TKHRC is +158,+255 from DWMTR","JVR is +105,+93 from JKDN","WKNNTH is at 10664,10175","KNNMRV is at 18366,19283","HVMHNV is -306,-54 from CFMVB","P is between HRGN and BFW","PMNFQD is between KQTQQ and JB","QBD is between GFK and FBVSCF","WHSTWP is -51,+205 from VD","BQMF is +254,-19 from FTKK","NMVNPK is +166,-329 from DGTKM","TWJHT is +156,+61 from NN","BJF is between PDHHQ and VBGNTW","GCF is between JQJ and QQP","FBTJSJ is between SWKTWT and FR","BHJ is between BRCTWG and SDVVTR","WTDW is between HKN and FMHRSC","SBGGD is between SJ and PGH","THS is -229,+10 from SFB","DP is +15,-108 from VMJGP","DWQ is between VCCPW and NM","NNHR is between BWKNP and SVQFH","JRM is between GNMTS and CCRMKQ","QKVBFH is between RWNGFM and BQNSCF","CH is -166,+34 from RTDK","VMKH is between DNN and NHQG","MGKM is at 18262,17838","Q is -62,-62 from H","FTKK is between PV and QPRM","PVCHDJ is at 18611,19204","NMRC is +28,+48 from JM","NVT is between RJ and MVHNST","KBRHNM is +148,+7 from SBQKWN","G is at 10613,10189","BKRG is -342,+253 from GNF","RMFB is between BFJJFG and GCF","TWPKW is between GRBHRS and DMT","PGQK is -71,-161 from BJTVM","MKCSR is between GVCCT and HD","RBKS is between BHM and V","FQ is -119,-173 from VRV","RQRPB is -53,+72 from HWVHKH","VSP is at 18966,18951","FTSD is between QWSHSS and WBRSCP","VTD is at 19727,19312","RRGC is +121,-84 from QQM","GQ is between HTNWK and VBKK","GWJQJ is between KCFBH and FHHFGG","HCTVS is between QBMP and MJJFM","FBPP is between GNPN and TF","SWT is between KBRHNM and GFRDNC","MPBJ is +196,+80 from NVSJB","VVB is +59,+128 from CKCS","BQMF is between KDWFJD and CVVMQ","HCFR is +180,-240 from JQ","GTW is -119,+17 from QT","DQHJMT is between NCHK and JNV","WGJJ is +137,-300 from PVP","HGT is at 10757,9958","KBBJNR is at 18369,19456","TMNB is between VCNS and SW","GDTVVB is at 18691,19566","MB is at 12261,10722","HPDKMD is -235,+419 from KHWJJ","RMKSQ is +119,-204 from NFSW","QTFJW is between TMTS and WQV","BFMT is between DQRSR and GCBFBK","WTTBFB is +30,+92 from FDSD","WWMV is at 18865,18754","HWCS is between SBBTQF and QDFM","KKNCKS is -141,-199 from QF","VCGCNN is between TQ and NSP","WHCKFM is between BRF and JR","FVVJN is between VVK and CRMJR","DSRFH is between FVJPN and RTH","RPH is between TGQVFK and TM","DGTKM is between RKQ and VWBRT","GR is -139,+25 from RVMNP","PNPJSM is between NJS and SGG","VPBWM is between SCMV and ST","HSDRP is -153,+48 from QNJV","PSDRNF is at 19430,19118","MDSRH is +67,-302 from KHRHQC","F is between D and MRGVP","SHOVEL is between NMVNPK and B","QTWDKQ is +277,+49 from MHQPV","RH is between THCGV and MQR","SHKJSJ is +80,+126 from BBGW","BQV is at 10040,9651","RFJT is +54,+14 from FQRF","JTRVN is -37,-224 from FD","SPBJJ is +106,-18 from DRSF","GRT is +46,+49 from PRFGBF","GQ is between VBKK and MKCSR","QHCTTJ is +40,+39 from WH","DKPFT is -28,-107 from TF","SMGTKC is at 10863,11071","WHVQ is -346,-202 from CW","KKT is between TRGGP and RQ","VPBWM is between SCMV and VFQP","HBQFNH is -164,-114 from WDVP","QJW is between VTNKBH and JFNVPG","NSP is between QVDTC and BDBF","DB is between TJN and HWBWPP","KMSMCW is between VBGNTW and CSMKN","KDWFJD is between SPWS and HNB","VRN is -24,+225 from NQ","GGG is at 11198,10341","KKQ is at 19269,19692","VWST is -63,+128 from DCD","THD is at 19683,17925","RDNWTC is between JJKR and QC","GRMMHC is between QG and DQW","KQMKKT is -139,+165 from KNNMRV","JM is between KD and FQVPQ","GNQGV is between BJWTNM and BNFC","JS is between FQ and JHW","CS is +85,-13 from PFBS","MDSRH is +67,-302 from MTDBNR","JVK is +169,+12 from SHHVH","FVGDMP is at 10562,10705","GWPS is +10,-152 from MRVGG","GDPB is +36,+124 from MQR","QWJ is -60,+58 from HMJVTM","CHHS is at 20211,18879","PPNRTT is between BMW and TTSM","JB is +141,+91 from RW","KSPKRV is between WQGGG and GDHRW","KC is between PHHH and H","VHVSSC is between WHRR and BPJB","FGMTHS is +82,-180 from BCFFK","CVK is between WWFM and JPN","DQ is between GSRP and FRDKWW","CWDN is +105,-157 from FDNKH","MNBK is -82,+84 from CNJ","STJFSC is -81,-106 from PRNJ","DHVJF is between QJK and PS","RS is between KK and FKTPF","PVCHDJ is between HWBWPP and CPSJ","NFQF is between TMDS and CP","WK is between CJNSJ and KDK","WBRPQF is between RVMNP and DGF","SHFMMW is between CNJ and WBD","TS is +175,-72 from QCJ","HMJVTM is at 10938,10210","HPDW is +149,-175 from HHS","HQR is between KCTC and FVGDMP","TFTQ is between CTCCK and DCGFT","JFNVPG is between HDR and HWCVJJ","TPDVKN is between KVSD and SSR","JDGQBT is -77,-52 from DNN","QW is between PG and GJKPJP","BWJRM is at 18593,18638","DQW is +28,+48 from JM","QQ is between JW and GQHMD","QG is +66,+286 from TVH","QRV is between CJV and CMW","RQRPB is -53,+72 from BWKNP","GDPB is +36,+124 from HJ","TR is between WBT and WHVQ","DB is +60,+115 from NCPBCW","WNDJQ is between VJW and QGMPJJ","CSSD is between GJRC and JSKNVB","KDNF is between BDBVGS and WHPF","FTDWT is at 19828,19597","RPSP is -148,+261 from MVJTT","QKGPMW is +15,+28 from DW","KV is between BQNSCF and RWNGFM","VTNKBH is +320,+58 from JP","PSBK is between BQM and WPW","FPTNF is +261,-43 from TSK","JKDN is -25,+168 from HFKFK","PSMG is between JDGQBT and HNP","BHM is between TWMJJ and JJDDW","NFD is between TMB and MSTWK","NJDW is between NQT and RMFB","WVWGJ is between JBDPDR and BGW","NMMVJP is at 10712,10855","MPBJ is +196,+80 from FT","DDRMJ is -133,+102 from PSDRNF","DWJ is at 10162,10699","DDPRS is +77,+199 from VNMNTW","NFD is -201,-72 from NH","FRJW is at 11364,11055","PRBD is -15,+108 from BMPN","DHF is between SSKG and VNNKQ","GCHRQM is -143,-75 from VDTRRN","BRJ is -26,+244 from QTHM","PRMCPW is at 11819,10560","WGJJ is +137,-300 from CCQW","CKN is between HWCS and RP","KM is -14,+322 from RQK","HWW is at 10830,9663","MFTT is between FWNCN and KPD","WWQQNK is between FM and HWFGD","WPR is between JVPF and JRGDSN","CD is between DCD and WBF","TMB is between TKT and NNS","DNWBV is between TSSC and GSRP","WH is between PRBD and VMJGP","BPTC is +6,-51 from MM","KVSD is -96,+128 from NMJPD","QK is at 10831,10613","VM is -102,-34 from JPMDW","NNHR is between DNWBV and SVQFH","WC is -146,-320 from VQHS","PTHKTG is at 18542,19063","DNVWB is +46,+49 from PRFGBF","QDGQV is between WJ and JNBHHQ","NVSJB is at 18643,19279","PNPJSM is between HWCVJJ and NJS","TR is +141,-120 from MGHHH","PHHH is +62,+62 from PB","GRMMHC is between GV and CGSGN","DQHJMT is between JNV and KNRHT","JG is at 18927,19599","X is between Q and PB","VNMNTW is -167,-130 from PMQSKS","BNTJBW is between QC and JJKR","CB is between J and DQK","FGMTHS is +82,-180 from SWT","DH is -38,-162 from WCNK","SMG is between JB and KQTQQ","BBDNT is between NWNQG and VCGCNN","RP is between C and NNWHVR","QPCCTF is between WWMV and BWJRM","SWTJPV is +417,-107 from DTKB","KQFSGS is between GPJT and STMVD","JGBFF is +30,-259 from JVK","SF is -56,+379 from HSCF","CRS is +261,-43 from TSK","SHH is between VTMP and SS","NDJ is -14,+322 from RQK","WV is at 11394,10558","JW is at 10601,10561","CHHS is between JNGP and RBW","FSWBTT is +283,-60 from HVMHNV","HMN is +113,+348 from HFKFK","TJN is -141,-199 from QF","QHRV is between SPMBT and STSJV","DWWR is -142,+82 from KBFVR","NMHCR is between SNCT and VWST","HPDW is +149,-175 from PP","QKMT is -66,-154 from RJP","VSPVQH is +348,-130 from WGFHPR","KN is between GPTSVB and VVS","WGFHPR is at 10318,9398","MHVSHN is between DP and BMPN","GKS is between PFGT and G","TFTQ is +168,-120 from MJJG","HNP is between PVP and VPTD","SWB is between GWJQJ and TVDPCC","GSVJV is between BNFC and BJWTNM","BDBVGS is +229,-132 from MWRD","HRGN is at 10281,10891","MSK is at 17950,18814","HWCVJJ is at 19191,19107","BKFTH is -110,-194 from MSRV","JSR is +130,+77 from VCTJS","JVDDH is -153,+48 from QNJV","STMVD is +132,+108 from PGQK","MG is +48,-137 from WJTBTR","NMRC is +60,+115 from NCPBCW","FBTJSJ is between SWKTWT and RS","GHGWVQ is between NKKKP and NMMVJP","DWMTR is +120,-206 from GTKMT","DPGNFN is -200,+99 from QKMT","KDK is between QKWB and GSHVJD","W is at 11028,10849","BWVKG is -45,+73 from RBHHFN","WHGHTF is +122,-150 from CCHJGN","STSJV is at 19971,19551","QTHM is between CHMCC and CW","CD is +205,-174 from VBP","RGW is -207,+77 from VSP","CFVNB is +159,+68 from SW","FJFM is +100,-192 from WCSFM","MWG is +319,-359 from MSTWK","FDT is between HGT and SBGGD","GDTVVB is between VJMHPB and KPNWC","PHTTMQ is at 18979,19832","QTWD is between TN and PRMCPW","WQ is between KQ and KRR","CV is -26,+15 from VD","MKGG is between TNT and TVDPCC","FVVV is +96,-128 from SSR","PB is between NQMB and PVPN","NVB is between BGW and PSMG","BKJQKF is at 20278,19938","MSSPMW is +126,-168 from TFTCR","NP is +45,-38 from KDNF","NJDW is -440,-188 from DMDCP","FVBT is +77,+353 from CRS","DRSF is between VVCBV and JH","PRCMC is between DJ and N","QBD is -231,+130 from SP","KCFBH is +59,-55 from BSDNPH","NQT is +190,-137 from VWDVG","SKB is +20,-80 from NFSW","VDFS is between GNNM and HWGQ","JQJ is +9,-109 from BDNPJT","SHH is -260,+206 from JGMVB","BNPQ is +217,+342 from VDFS","FBPP is between TMDS and CP","TWWRVR is at 18669,17889","QJRB is between BM and KKT","WSFN is between DWJ and HCFR","RKSJ is between TWBSKQ and RMNKJP","BSDQ is between SBQKWN and MD","WJ is -100,-52 from FBVSCF","TTGN is between HD and SC","JTTMDG is between JGKFQH and RFQQV","HKN is -68,-230 from DDGT","MHGTBJ is -278,-51 from JKN","QS is between SCDHD and NFVM","JC is between DQNPBS and FHHHPP","FQRF is -50,-283 from FQVPQ","CSTDBC is at 19831,19065","HP is +73,-176 from VCTNJ","BJF is between TTGN and PDHHQ","CFMVB is between CB and GRB","NH is between RJ and MVHNST","RF is between QRKF and SCB","SS is between VJKGT and HRPDNW","WHR is -107,-235 from DKVQW","NCHK is between FJFM and BST","QDFM is between CDBDJ and QWJ","PVMMBH is +197,-64 from PHN","NSP is -8,+306 from FHHHPP","WSPCF is +66,+286 from TVH","WHSTWP is -51,+205 from MSK","SJ is at 10732,10343","JKN is between MB and DDWNN","CCQW is between CCBW and RPSP","JQ is at 10348,11109","GNSMFP is -132,-108 from GPJT","GNPN is +9,-141 from KVNTCD","BMW is between W and PWNV","DCTKSJ is +188,-10 from SBQRPD","WQ is +141,-120 from MGHHH","FWNCN is at 10636,9855","SPWS is between DNWPPK and FHHHPP","HP is +73,-176 from NWQP","VVK is +125,-8 from PHKBSC","JG is between NPHVHS and RKB","SDHDB is +6,-3 from TS","DBC is +107,+235 from DWGRQ","MMMGT is +107,+230 from KTM","SBBTQF is between RRS and DDPRS","PHKBSC is +136,+86 from VFS","RN is at 10543,10864","CRWPTC is +113,+84 from KDTBR","JH is at 18985,19808","DDWNN is at 12405,10630","BKRG is -342,+253 from SGG","PD is +143,+75 from TMJF","PN is -226,-148 from GKRJS","GQHMD is at 10031,10863","BFW is -112,+149 from SV","NHQG is +77,+52 from HNP","SCB is at 10226,10024","KQMKKT is -139,+165 from GRBHRS","TRGGP is -152,+37 from QPRM","VFSQ is at 20552,19622","DPPHKH is +49,+87 from DKPFT","S is +40,+97 from NFCNK","NKJKD is at 19036,18100","QKVBFH is -35,+263 from GCC","MTDBNR is between FVSJM and GK","FHCB is -12,-66 from KCQKM","TB is between SQ and NN","RNMN is between BDP and VCNR","BNFBKJ is -440,-188 from DMDCP","FH is between RPDBN and HSCF","CWDN is between QKGPMW and BD","HPVBHC is between SR and FQVPQ","MQHC is -6,+108 from BHJ","WN is between HT and SHGJR","BSDQ is at 18919,18966","VWBRT is -19,-21 from PRCMC","BRF is at 18876,19733","PF is -40,-124 from PTHKM","TWK is +148,-96 from CCHJGN","DHF is -126,-113 from GDDTK","HK is +96,+338 from MFTT","GCC is +27,+259 from HJPPGF","TKHRC is +158,+255 from NCCJT","JRVC is +253,+73 from FHJCDV","SMDKWH is +211,-198 from PTV","JPMDW is between DGMQ and SSR","KMSMCW is between SSDPDT and CSMKN","JPP is between KPVHBC and HWW","RH is between THCGV and SMG","QJKP is +229,+102 from HNB","KNQ is +123,-49 from THS","RMKSQ is +119,-204 from RBHSV","QDHVPW is between PTM and SGTTHP","JGKFQH is at 10602,10298","QB is -172,-9 from CV","HSCF is +61,-79 from BSDNPH","SHKJSJ is +80,+126 from WSB","MMCDJ is +116,-180 from PTHKTG","JHGHSJ is between WSFN and RF","RDQPGG is at 18596,18170","KFBR is -82,-49 from MMMGT","RQC is between FDT and QK","FTDWT is between KKDJVD and BNCM","BNFBKJ is between WBRSCP and QWSHSS","DWWR is -142,+82 from KFF","HW is between HWGQ and GNNM","NFVM is +218,+23 from PHQTW","QRKF is between FMCBR and SHMPFN","VFTCNP is between PW and VKP","MHVSHN is at 18930,19663","MHDDN is -320,-58 from JFNVPG","CJNSJ is between HSN and SQPHN","QWKJ is between FDNKH and RNK","TM is at 10836,10025","WSPCF is +256,+271 from MKGG","HBQFNH is -164,-114 from GVCCT","WVWGJ is -252,-260 from JJTCVT","NKKKP is at 10918,11017","CM is +1,-90 from RQRPB","QN is at 11051,11067","SRK is between GQTHMR and DR","RFQQV is between RPH and WMTGD","SHMPFN is at 11036,9677","RRS is -376,-131 from F","PFMRJ is between QTWD and FRJW","FHCB is -19,+39 from RDSV","PWNV is at 10938,10809","BNTJBW is between JVPF and JRGDSN","HWTRT is +123,+211 from PTHDG","FVJPN is at 11376,10558","MWG is +319,-359 from FVSJM","MHWTQ is +2,+62 from JDGQBT","NBFPB is at 11489,10460","QTGQKB is at 18261,19193","KPVHBC is at 10688,9571","KCB is between JKD and WMWWHP","NWTBMN is +30,-259 from JVK","TRGGP is between MJH and GSRH","NQMB is between GWPS and HN","RDQPGG is between KN and DBNG","RDQPGG is between DWG and KPDPN","CC is between PCBMF and JRVC","C is between GJVNR and DHVJF","MRGVP is at 10949,10100","NMHCR is at 18941,18950","PTV is between JC and SBQRPD","BDP is -81,+133 from CTCCK","SRNRHQ is between HRPDNW and VJKGT","PRNJ is between FVVV and NMJPD","QWGCP is between MHGTBJ and DSRFH","DKJKT is between PJGBM and PR","TWBSKQ is between KKNCKS and PG","TB is between PTHKM and SQ","RDNWTC is +235,+210 from BKVH","QJW is between DQRSR and GCBFBK","BRMP is -94,+143 from HT","JPN is at 10389,9745","RMSR is at 19181,19136","DM is -243,-191 from JTTMDG","DMT is at 18500,18995","MDNKG is between DBC and PFBMPF","WMTDC is between VRN and FTSD","WCNK is -231,+130 from SP","FCHRVC is between GWCNV and KKQ","HFBMBM is -33,+62 from BW","VGGWT is at 11142,10298","RKQ is between FVVJN and BWSHG","DWQ is between NM and KGJHH","GFK is +100,+52 from JNBHHQ","JNR is -110,-194 from MSRV","NVJB is between GDTVVB and SHH","QJRB is -147,-29 from KF","VCCPW is -250,-42 from PGJGH","FMSC is at 10271,9985","PVP is between VKP and PW","WVWGJ is at 18604,17819","WMTGD is at 11488,10194","TVDDB is at 18953,18888","PPKQ is +111,+108 from KDNF","B is +189,+178 from DM","PJ is between VR and QRV","CWS is +311,+92 from HPTK","FR is +304,-68 from FWGN","JQWRKV is +62,+86 from PWVPN","CVVMQ is +218,+23 from PHQTW","KFBR is -82,-49 from GD","QDQ is -102,-34 from JPMDW","HS is between MK and CKKK","DDWHCV is between VGGWT and WV","GSVJV is between QBMP and MJJFM","DNVWB is at 19066,18854","CNQDRR is -154,-119 from CKCS","MQNR is between PTM and SGTTHP","BRCTWG is +111,+133 from DGWMM","PGVSPP is between SFBBF and JDBJ","TPDVKN is between PD and VDTRRN","SMPJ is +71,-263 from HGH","SMQTH is between DWGRQ and WHR","DNWBV is -24,+225 from NQ","WM is -127,+140 from JMHWDG","CJV is between GKS and RN","RD is between WRKHP and HRPDNW","HSN is -130,-11 from SWB","MJVK is between FRDKWW and GSRP","JCRQG is -126,-113 from GDDTK","DWHKJ is +67,+20 from HPDKMD","HSDRP is between WK and DWMPS","KBM is -327,+80 from MK","RTH is -309,+157 from NDMHSH","RDSV is between JP and MHDDN","FRPJVJ is between RPSP and TF"],"names":["CDBDJ","QWGCP","DDWHCV","BKJQKF","DDGT","KSPTW","WHRR","TRKHC","DJTRJG","KRTRP","NG","NVT","RTDK","CRWPTC","MDS","BT","DDFTMS","K","PMNFQD","VPWMJK","MG","DCGFT","VCNR","BWSHG","CKN","BPTC","JKD","D","WPV","QGJ","JGMVB","KGJHH","JCRQG","CJR","VFS","GGG","WKNNTH","DNWPPK","TQ","PBV","DPGNFN","TRHMBJ","CJDK","CC","PGH","BBHDW","NPSJ","CRMJR","HK","FSWBTT","GBPQ","VWKFNB","RCN","MCJHW","CWS","QQM","TW","RWDV","SMQTH","HGH","GKT","HBHQPC","RJN","PRCBP","PWVPN","DJKN","FD","KCB","WMWWHP","VCNS","DJT","KFFKF","PHTTMQ","QHRV","KKDJVD","BNCM","PGVSPP","WJTBTR","VTDM","VGRQG","JQWRKV","TWWRVR","NMQF","DGWMM","DWGRQ","DWR","DGF","NF","GSHVJD","VRV","NDMHSH","GK","FMCBR","ST","BQGQJV","PV","CWFD","HC","FQGJD","KSPKRV","GDHRW","THWQW","CPSJ","TWPKW","KK","HN","GWPS","FWP","WPR","HCTVS","DD","TJVPQ","QJKP","RNMN","BFJJFG","DMVFHM","NWGWGQ","RBHHFN","RPDBN","BRCTWG","PF","DRQ","SF","FSHRDS","N","R","PFMRJ","CNQDRR","NP","TMNB","SW","JTP","MQHC","HJPPGF","NRM","HPPSKR","KBM","T","KMSJGN","S","DQBFJ","DBC","DKVQW","DDPQT","NFCNK","VSPVQH","BPRS","PTHDG","WDTN","KDTBR","VSGTVN","PK","GTKMT","NDQK","JSR","WCGJWN","QJFP","DH","VJKJKC","PSBK","BQM","JNR","VVS","FQ","SFB","HJ","MHQPV","GDQHPH","MM","RKB","VJMHPB","KPNWC","JWRFW","BBDNT","NWNQG","SPBJJ","CGPHWJ","CS","DVR","RM","QQP","PMQSKS","HQR","KDFS","QWKJ","NKJKD","RNK","CJJW","SWT","KC","NCPG","RJP","V","FWGN","QDGQV","GD","KQFSGS","BMGN","HMN","RMSR","WPW","GRHQ","DCTKSJ","VTD","BKVH","FTW","QS","SCDHD","JMHWDG","VM","PFBS","VVCBV","DGRF","M","FMSC","KHJGNB","VP","QDHVPW","NDVMK","VJW","DN","MD","GFRDNC","KHWJJ","CGCP","CSTDBC","QJRB","BM","TNT","KM","QT","TS","QDQ","WBD","WMTDC","GVR","CH","FDSD","NBRMV","RBKS","JDBJ","SFBBF","WRBVHT","FP","BHJ","SPMBT","MJVK","SSDPDT","DKVRKM","VR","PM","JTRVN","WHCKFM","JR","HWVHKH","DPPHKH","JJTCVT","KRCT","MWRD","GJVNR","DWHKJ","SHFMMW","SPPB","BRMP","JHW","FCHRVC","DWMPS","QVDTC","QMH","RKSJ","RMNKJP","TGQVFK","WSB","PN","FMFJD","NVB","SRNRHQ","BGW","KNRHT","RRHGFB","GDBV","BWVKG","GNPN","PNCRFT","QGMPJJ","GRB","VDFS","THF","RBHSV","GCHRQM","TMJF","CVK","RMKSQ","JTVPB","NDJ","BRJ","PFGT","RKNT","VCTNJ","GKRJS","KCTC","NPHVHS","BDNPJT","GQTHMR","DR","WWFM","FQFSK","VN","VMJGP","MJJG","WBRPQF","HTNWK","NQMB","HW","VVQMK","PVMMBH","KPD","HFBMBM","VFSQ","JHGHSJ","J","QB","FHHFGG","SWTJPV","WN","FT","NNS","TKT","JC","WFCH","WTTBFB","KBSVKF","NWQP","WHPF","PP","GR","VVB","WCSFM","VMF","KTM","KHRHQC","SKB","KBFVR","QW","KBBJNR","GJKPJP","CMW","KFF","VQJD","BFMT","VMKH","PS","TMTS","FVBT","TWJHT","VFQP","TJFSK","Q","TTSM","GHGWVQ","KV","HS","CKKK","VWDVG","BBT","SR","STJFSC","NWTBMN","GSRH","MJH","GWCNV","QHCTTJ","TN","TFDNQ","NFQF","MGKM","WD","VBP","QTFJW","WQV","VBKK","MMCDJ","JT","WBF","SNCT","GTW","PGQK","GNSMFP","FMHRSC","VCTJS","TRNFQH","WMQMH","RGW","QKWB","RD","TWMJJ","JJDDW","MSSPMW","JVHCB","GNMTS","RFJT","CFMC","RCRTR","CCBW","TWK","FHCB","WM","WDVP","KN","QPCCTF","GPTSVB","KKT","SC","SRK","DQK","JRM","CCRMKQ","BDR","WC","BQTM","GDK","JPP","VQHS","FBV","QN","KNQ","PPNRTT","QKN","P","FNT","BD","SMDKWH","PCBMF","JRVC","WQGGG","JVDDH","MVJTT","FM","SQPHN","WWQQNK","MQNR","HWFGD","VTMP","JGBFF","KQ","KRR","DTKB","PJGBM","PR","DKJKT","THD","SSKG","VHVSSC","GRT","BPJB","WNDJQ","JSKNVB","GJRC","VNNKQ","KSV","BQV","DW","DQ","CSSD","JVR","BNPQ","TVDDB","HWTRT","DDRMJ","TFTCR","QJK","QQ","WHGHTF","HPVBHC","FPTNF","DWG","KPDPN","SV","GV","CGSGN","VFTCNP","BCFFK","QTGQKB","MDSRH","KVJRK","MDNKG","RKRD","BKFTH","HHS","SMGTKC","JF","DJ","NBFPB","NBBK","RQC","PJ","PTM","WCVTRM","FKTPF","JNGP","RBW","NCCJT","PGJGH","SDHDB","SMPJ","MGM","MNBK","GNF","CHMCC","WBT","NNWHVR","WTDW","GNQGV","BW","BBGW","PHN","SHGJR","BST","TKHRC","DWMTR","JKDN","KNNMRV","HVMHNV","CFMVB","HRGN","BFW","KQTQQ","JB","QBD","GFK","FBVSCF","WHSTWP","VD","BQMF","FTKK","NMVNPK","DGTKM","NN","BJF","PDHHQ","VBGNTW","GCF","JQJ","FBTJSJ","SWKTWT","FR","SDVVTR","HKN","SBGGD","SJ","THS","DP","DWQ","VCCPW","NM","NNHR","BWKNP","SVQFH","QKVBFH","RWNGFM","BQNSCF","DNN","NHQG","H","QPRM","PVCHDJ","NMRC","JM","RJ","MVHNST","KBRHNM","SBQKWN","G","BKRG","RMFB","GRBHRS","DMT","BJTVM","MKCSR","GVCCT","HD","BHM","RQRPB","VSP","FTSD","QWSHSS","WBRSCP","RRGC","GQ","GWJQJ","KCFBH","QBMP","MJJFM","FBPP","TF","MPBJ","NVSJB","CKCS","KDWFJD","CVVMQ","HCFR","JQ","DQHJMT","NCHK","JNV","WGJJ","PVP","HGT","GDTVVB","MB","HPDKMD","NFSW","DQRSR","GCBFBK","WWMV","HWCS","SBBTQF","QDFM","KKNCKS","QF","VCGCNN","NSP","BRF","FVVJN","VVK","DSRFH","FVJPN","RTH","RPH","TM","RKQ","VWBRT","RVMNP","PNPJSM","NJS","SGG","VPBWM","SCMV","HSDRP","QNJV","PSDRNF","F","MRGVP","SHOVEL","B","QTWDKQ","RH","THCGV","MQR","SHKJSJ","FQRF","DRSF","PRFGBF","WH","DKPFT","WHVQ","CW","TRGGP","RQ","HBQFNH","QJW","VTNKBH","JFNVPG","BDBF","DB","TJN","HWBWPP","KMSMCW","CSMKN","SPWS","HNB","VRN","NQ","KKQ","VWST","DCD","RDNWTC","JJKR","QC","GRMMHC","QG","DQW","KQMKKT","KD","FQVPQ","BJWTNM","BNFC","JS","MTDBNR","JVK","SHHVH","FVGDMP","MRVGG","GDPB","QWJ","HMJVTM","CHHS","BMW","RW","PHHH","FGMTHS","JPN","GSRP","FRDKWW","CWDN","FDNKH","CNJ","PRNJ","DHVJF","RS","TMDS","CP","WK","CJNSJ","KDK","QCJ","HPDW","TFTQ","CTCCK","HDR","HWCVJJ","TPDVKN","KVSD","SSR","JDGQBT","PG","BWJRM","JW","GQHMD","TVH","QRV","CJV","TR","NCPBCW","KDNF","BDBVGS","FTDWT","RPSP","QKGPMW","JP","TSK","HFKFK","PSMG","HNP","NFD","TMB","MSTWK","NJDW","NQT","WVWGJ","JBDPDR","NMMVJP","DWJ","DDPRS","VNMNTW","NH","FRJW","PRBD","BMPN","DHF","VDTRRN","QTHM","PRMCPW","CCQW","RP","RQK","HWW","MFTT","FWNCN","JVPF","JRGDSN","CD","DNWBV","TSSC","NMJPD","QK","JPMDW","PTHKTG","DNVWB","WJ","JNBHHQ","MGHHH","PB","JG","X","BNTJBW","CB","WCNK","SMG","C","GPJT","STMVD","HSCF","CRS","SHH","SS","WV","STSJV","DWWR","NMHCR","QKMT","WGFHPR","MHVSHN","GKS","VPTD","SWB","TVDPCC","GSVJV","MSK","MSRV","NKKKP","W","CCHJGN","CFVNB","FJFM","MWG","FDT","QTWD","WQ","CV","MKGG","FVVV","PVPN","DMDCP","JH","PRCMC","SP","BSDNPH","GNNM","HWGQ","WSFN","TWBSKQ","BSDQ","TTGN","JTTMDG","JGKFQH","RFQQV","MHGTBJ","JKN","NFVM","DQNPBS","FHHHPP","HP","RF","QRKF","SCB","VJKGT","HRPDNW","WHR","WSPCF","DDWNN","KVNTCD","PWNV","SBQRPD","PHKBSC","MMMGT","RRS","RN","PD","GCC","FVSJM","KCQKM","TB","SQ","BDP","BNFBKJ","FH","HT","PTHKM","GDDTK","FHJCDV","PTV","DGMQ","KPVHBC","SGTTHP","RDQPGG","KFBR","PHQTW","SHMPFN","PW","VKP","MHDDN","HSN","CM","WMTGD","RDSV","MHWTQ","DBNG","DM","PFBMPF","VGGWT","NVJB","KF","PPKQ","HPTK","MK","WRKHP","FRPJVJ"],"pos":[[11538,10492],[11808,10556],[11268,10428],[20278,19938],null,null,[19066,18854],[18898,18686],null,[19230,18819],null,[19217,19198],[19383,19164],[19043,19384],[18930,19300],[20062,19256],null,null,[19501,18930],null,null,null,null,[10740,10287],[10688,10524],[10792,10050],[18812,19038],[11257,9942],[10941,9789],[11573,10095],[19377,18026],[19245,17989],[19628,18116],[19639,18090],[10931,10258],[11198,10341],[10664,10175],null,null,null,[19132,19211],null,[19068.5,19225],[19207,19150],[10926,10481],[10817,10570],[11035,10392],[11004,10302],[10810,10221],[11198,10383],[18783,19201],[19430,19118],[19491,18990],[19133,18958],[18917,18935],[18918,18697],[18836,18847],[19000,18547],[18956,19642],null,null,null,[18759,19028],null,[18951,19177],null,null,null,null,[18812,19038],[19195,19804],[19411,19776],[18979,19832],[19828,19597],null,null,[19453,19067],null,null,[19043,19463],[19013,19263],[18669,17889],null,null,null,null,null,null,[18665,18890],[18784,19063],[12055,10259],[18911,19083],[10444,9995],[19230,18819],null,[19189,19443],null,null,[18647,18706],null,null,[18278,18797],[18509,19242],[18433,19139],[19877,19131],null,null,[19803,19264],[19965,19525],[19868,19794],[20062,19256],[18961,19767],[19367,19025],[19138,18923],[19232,19655],[19133,18958],[19542,18941],[18780,18022],null,null,[19190,18695],[19230,18819],[18222,19176],[18592,19229],[11254,10643],[10991,10429],[11517,10857],[18862,19018],[19016,19137],null,null,[18812,19038],[19126,19319],[19099,19060],[18873,19051],[19007,19168],[18739,18934],[10533,9815],[10424,10048],[10642,9582],[19063,19877],null,null,[10320,9768],[10602,9485],[10666,9268],[10538,9702],[19189,19443],[19391,18318],[18930,19300],[18717,19304],null,[19125,18195],[19345,18257],[19143,19340],[18856,19562],[19572,18997],[19739,18772],[19405,19222],null,null,[19184,19338],[18729,18696],[18665,18890],[10956,10355],[19501,18930],[19831,19065],[19609,19292],[10786,10101],[18691,19566],null,null,[19203,19419],null,null,[19170,19641],null,[18961,19767],null,null,null,[10587,10401],[10398,10562],[10776,10240],null,[19036,18100],null,[19046,18723],[19067,18973],[19230,18819],[19343,18864],[19398,19266],[19334,19137],[19740,19073],[19677,18882],[19133,18958],[19252,18921],[19014,18995],[19294,19484],[19181,19136],[19184,19338],null,null,[19727,19312],[19730,19315],[19724,19309],null,null,[19408,19543],[18961,19767],[18876,19780],[19143,19510],[10445,10208],[10619,10431],[10271,9985],null,null,[18502,18052],[18596,18170],null,null,null,null,[10452,9722],[11634,10055],[19831,19065],null,null,[18542,19063],[19175,18799],[19239,18796],[19021,19382],[18961,19767],[19081,18997],[19059,19595],[18915,19771],[19217,19198],null,null,[19453,19067],null,null,[18614,19181],[18873,19051],[19132,19211],[19685,19643],[19617,19553],[18895,19074],null,[11510,10424],[18914,18953],null,null,null,[18876,19733],[18905,18166],[18856,18079],[18984,19597],[19019,19544],[10387,10157],[10284,10161],[19136,19052],null,null,[19429,19504],[19317,19707],[19068,18936],[18888,18656],null,null,null,[11292,9491],[18989,18532],[18910,18128],[19068,18936],null,[19219,18030],null,[19175,19073],null,null,[18735,18095],[18780,18022],null,null,[11124,10370],[18678,18732],[18762,18824],[18616,18680],null,null,[10403,9888],[18735,18476],[19124,18528],[19175,18799],[19175,19073],[10405,10595],[19125,18195],[19114,18114],[19136,18276],[10234,10419],[19163,19632],null,null,null,[10417,10031],[10052,9733],null,null,[19051,18910],[18995,19537],[18874,19340],[19877,19131],[18678,18732],[18644,19014],[19197,18483],[10792,9911],[20519,19684],[20552,19622],[10414,10357],[11565,10596],[17752,18820],[17924,18829],[19647,18802],[19230,18909],[18643,19279],null,null,null,[19247,19290],null,[19126,17915],[19114,18114],[18694,18938],[18856,19562],null,[19075,19265],null,null,[19026,18728],[19150,19028],[18636,18600],[18616,18680],null,[18369,19456],null,[11134,10360],[18616,18680],[18678,18732],[19601,19741],[19296,18082],[9949,11169],[19125,18195],[18673,18523],[19386,18880],[19230,18819],null,null,[10657,10959],[10815,10936],[19091,19582],null,null,[19092,19462],[19254,19624],[18873,19051],[18774,18521],[18855,18627],null,null,[19365,19722],[18955,19810],[11521,10758],[18547,17971],[18832,18104],[18262,17838],[19004,18822],[18799,18996],null,null,null,[18658,18883],null,null,null,[19120,18813],null,null,null,[19013,19263],[9721,11247],[18807.5,18553.5],[18759,19028],[18907,18892],[19055,18756],null,null,[19556,18950],[18765,19670],[18856,19562],[19149,18836],[19176,19017],null,null,[19162,18899],[19262,19722],[19281,19683],[19138,19488],null,[18729,18696],null,[18542,19063],[19180,18956],[19133,18958],[11071,10652],null,null,[10855,10671],[10797,10516],[10913,10826],[10317,9787],[10759,9617],[10943,10836],[10835,10605],[11051,11067],[10850,10316],[10820,10894],[9910,11098],[10099,10949],null,null,[19207,19150],null,null,[18278,18797],[18812,18822],null,[18502,18052],[18457,18133],null,[18502,18052],null,[19015,18434],[18855,18627],null,null,[19230,18909],null,null,[19230,18909],[19683,17925],[19677,18138],null,[19066,18854],null,[19194,19260],null,null,[19579,18094],[9970,9657],[10040,9651],null,[19617,19553],[19194,19260],[19261,19397],[18895,19074],[18953,18888],[19312,19654],[19297,19220],[19430,19118],[10113,10905],[10316,10712],[19136,18845],[19009,19078],[18596,18170],null,null,[10029,10858],null,null,[18664,19083],[19067,18973],[18261,19193],[19217,18726],[19473,17685],null,null,[19184,19338],[18856,19562],[10863,11071],null,[11246,10509],[11489,10460],[10314,9806],[10812,10399],[11170,10459],null,null,[20211,18879],null,null,[19245,17989],[19495,18031],[19027,19379],null,null,[19109,19191],[19191,19107],null,null,[10723,10939],[20210,19708],[19868,19794],[20552,19622],[18989,18532],[19000,18547],null,null,[19403,18244],[19245,17989],[19156,19304],[18366,19283],[10915,10443],[11221,10497],[10281,10891],[9917,11007],null,null,[19777,18934],null,null,[17899,19019],[17950,18814],[19283,19336],[19029,19355],[11241,10100],[11075,10429],[19230,18819],null,null,[18895,19074],[19172,19523],null,null,null,[20044,19005],null,null,[10829,10412],[10732,10343],[10727,10365],null,null,[19245,17989],null,null,[18876,19733],null,[19091,19582],null,null,null,null,null,[18869,19267],[18611,19204],[18764,19084],[18736,19036],null,null,null,null,[10613,10189],[18849,19360],[19202,19589],[18366,19283],[18500,18995],null,[18874,19340],[19138,19488],[18610,19192],[19572,18997],[18823,19805],[18966,18951],[19242,19457],null,null,[19039,18613],null,[18100,18825],[18276,18821],null,null,[18832,18104],[18884,18186],[18839,19359],[18643,19279],[19016,19137],[19158,19129],[19408,19543],[10528,10869],[10348,11109],null,[19175,19073],null,[18801,18783],[18664,19083],[10757,9958],[18691,19566],[12261,10722],[10217,10141],[18616,18680],null,null,[18865,18754],[10910,10280],[10612,10180],[11208,10380],[18815,19002],[18956,19201],[19170,19641],null,[18876,19733],[11098,10319],[11192,10336],[11561,10487],[11376,10558],[11746,10416],[11064,9758],[10836,10025],[10919,10303],[11231,10555],null,null,null,[19191,19107],null,null,[18812,18822],[18965,18774],[19430,19118],[11103,10021],[10949,10100],[11063,10112],[10885,10124],[20108,19114],null,null,[19501,18930],[19069,18658],[19095,18822],[19064,19659],[19020,18805],[18915,19771],[18856,18079],null,null,[18717,19304],[18367,18822],[18974,19374],[19601,19741],null,null,null,[18764,19084],[18815,19002],[18713,19166],null,null,[19178,19335],[19138,18923],[18876,19733],[18900,19508],[19269,19692],null,null,[19965,19525],null,null,[18783,19201],[18802,19318],[18764,19084],[18227,19448],[18327,18967],[19145,19105],null,null,[19047,19197],[19150,19028],[18825,18886],[18656,18874],[10562,10705],null,[19537,19054],[10878,10268],[10938,10210],[20211,18879],[10983,10829],null,null,[19149,18793],[10389,9745],null,null,[19141,17943],[19036,18100],[19191,19107],[18855,18627],[10031,11037],[20044,19005],null,null,[18556,18708],[18326,18525],[18786,18891],[18846,19454],[19005,19387],[19219,18790],null,null,[19191,19107],[18759,18755],null,null,null,[18369,19456],[18593,18638],[10601,10561],[10031,10863],[18736,19032],[10830,10494],[10526,10628],[18855,18627],[18704,18969],[18971,19175],[19248,19412],[19828,19597],null,null,null,[18335,18213],[19181,19136],[19219,18030],null,[19016,19126],[18643,19279],[19389,18973],[19242,19457],[19282,19325],[18604,17819],null,[10712,10855],[10162,10699],[10497,10470],[10420,10271],[19217,19198],[11364,11055],null,null,[19628,18116],null,[19201,18829],[11819,10560],[18664,19083],[10466,10768],[19189,18477],[10830,9663],[10714,9883],[10636,9855],null,null,[19004,18822],[18876,19733],null,null,[10831,10613],[19063,19801],[18542,19063],[19066,18854],null,null,[18714,18747],null,[18927,19599],[19168,18757],[19965,19525],[11318,10624],[19777,18934],[19501,18930],[10209,10597],null,null,[18278,18797],[18596,18170],[19117,18232],[19219,18030],[11394,10558],[19971,19551],[18474,18762],[18941,18950],[19332,19112],[10318,9398],[18930,19663],[10509,10392],null,[18325,18928],[18550,19031],[19868,19794],[17950,18814],[19294,19532],[10918,11017],[11028,10849],[19014,18995],null,null,[19708,18614],[10793,10185],[11670,10659],[18855,18627],[17924,18829],[18546,19047],null,null,[19682,19645],[18985,19808],[11250,10576],[20008,18804],[18217,18876],null,null,[10345,10784],[18592,19229],[18919,18966],[18895,19074],[10939,10137],[10602,10298],[11276,9976],[12055,10625],[12333,10676],[19408,19543],null,null,[19187,17938],[10483,9930],[10740,9836],[10226,10024],null,null,null,[18802,19318],[12405,10630],[18771,18163],[10938,10809],null,[11067,10344],[19133,18958],[10727,9890],[10543,10864],null,[19126,19319],[19389,18973],[19274,19788],null,null,null,[19242,19457],null,null,[19230,18819],[19754,18229],null,[18996,19348],null,[10688,9571],null,[18596,18170],[19051,18909],[19190,19520],[11036,9677],null,null,null,[18195,18917],[18824,19715],[11488,10194],[19281,19683],null,null,[10696,9946],null,[11142,10298],[18904,18899],null,[19082,19283],[18606,18843],[19066,18854],null,null],"given":[26,50,90,91,92,111,114,123,143,164,172,211,223,224,45,71,271,46,285,294,296,300,29,309,312,316,320,333,340,346,349,350,351,360,370,372,390,414,434,257,458,28,183,472,477,140,493,36,521,375,565,572,583,203,607,344,608,609,614,640,460,489,35,673,450,691,696,695,726,736,751,752,756,762,766,775,777,596,783,796,727,801,524,808,720,811,797,72,3,81,225,549,601,768,857,824,850,728,845,318,185,832,622,835,875,802,629,810,424,878,852,626,492,482,873,642,799,701,199,576,890,214,749,884,466,778],"events":[[0,27,11],[0,34,14],[0,44,18],[0,70,28],[0,198,91],[0,167,105],[0,249,117],[0,258,121],[0,317,159],[0,451,239],[0,459,244],[0,419,265],[0,491,268],[0,420,269],[0,306,275],[0,548,304],[0,550,305],[0,595,338],[0,600,341],[0,610,350],[0,628,362],[0,483,369],[0,641,370],[0,682,400],[0,688,405],[0,694,410],[0,182,433],[0,471,441],[0,325,465],[0,468,466],[0,759,472],[0,767,480],[0,652,494],[0,786,506],[0,409,512],[0,765,519],[0,741,524],[0,145,531],[0,803,535],[0,717,536],[0,735,540],[0,359,551],[0,812,557],[0,392,561],[0,816,565],[0,817,568],[0,651,580],[0,830,593],[0,523,607],[0,531,617],[0,838,619],[0,697,624],[0,854,636],[0,525,645],[0,575,648],[0,860,655],[0,404,669],[0,869,670],[0,48,671],[0,421,678],[0,425,681],[0,381,688],[0,494,692],[0,844,698],[0,256,707],[0,836,712],[0,856,714],[0,126,715],[0,815,721],[0,265,754],[0,513,755],[0,2,779],[0,731,791],[0,32,795],[0,260,796],[0,627,799],[0,33,13],[0,148,67],[0,166,77],[0,181,84],[0,255,120],[0,259,122],[0,264,124],[0,305,150],[0,358,184],[0,391,207],[0,197,215],[0,411,219],[0,146,224],[0,442,235],[0,467,251],[0,469,252],[0,522,291],[0,428,292],[0,532,295],[0,103,323],[0,625,361],[0,645,372],[0,175,378],[0,453,379],[0,426,412],[0,291,418],[0,730,443],[0,734,450],[0,520,458],[0,229,478],[0,754,504],[0,49,523],[0,746,564],[0,819,570],[0,397,576],[0,128,577],[0,834,598],[0,837,600],[0,843,609],[0,624,630],[0,654,651],[0,321,685],[0,319,689],[0,147,719],[0,1,740],[0,888,749],[0,893,769],[0,644,770],[0,495,771],[0,0,0],[0,47,19],[0,102,44],[0,127,58],[0,144,65],[0,230,107],[0,213,160],[0,322,162],[0,51,211],[0,423,226],[0,427,227],[0,470,253],[0,125,270],[0,464,288],[0,385,342],[0,623,360],[0,594,382],[0,708,423],[0,666,425],[0,753,468],[0,617,613],[0,616,635],[0,139,652],[0,789,733],[0,597,782],[0,52,21],[0,124,57],[0,212,97],[0,138,139],[0,422,225],[0,463,248],[0,336,339],[0,615,356],[0,418,492],[0,825,581],[0,631,666],[0,137,62],[0,168,78],[0,417,223],[0,510,281],[0,25,487],[0,764,511],[0,24,477],[0,23,9],[0,630,757],[0,536,363],[0,535,297],[0,643,371],[1,784,0],[1,54,1],[2,53,22,"$01 + (+216,+23)",1],[2,115,51,"$01 + (+216,+23)",1],[2,339,171,"$01 + (+109,−207)",1],[2,855,634,"$01 + (+216,+23)",1],[2,876,691,"$01 + (+134,−26)",1],[2,894,772,"$01 + (−311,−92)",1],[2,195,776,"$01 + (+216,+23)",1],[2,196,90,"2·$01 + (−18582,−18949)",1],[1,163,2],[2,162,74,"$02 + (+64,−194)",2],[2,89,327,"$02 + (+119,+173)",2],[2,687,403,"½·$02 + (+9714.5,+9752)",2],[2,88,35,"$02",2],[1,282,3],[2,281,134,"$03 + (−45,+73)",3],[2,593,336,"½·$03 + (+9442,+9093)",3],[2,117,556,"$03",3],[2,851,623,"$03 + (−9,+141)",3],[1,292,4],[2,293,140,"$04 + (+389,+52)",4],[2,611,351,"$04 + (−119,+204)",4],[2,341,585,"$04 + (−99,+124)",4],[2,288,682,"$04 + (−119,+204)",4],[2,342,173,"$04 + (−119,+204)",4],[2,798,527,"$04 + (−261,+286)",4],[2,347,695,"$04 + (−119,+204)",4],[1,357,5],[2,356,183,"$05 + (+287,−74)",5],[2,563,314,"$05 + (+62,+62)",5],[2,782,503,"2·$00 − $05",0],[2,822,573,"4·$00 − 2·$05 + (−19877,−19131)",0],[2,699,499,"2·$00 − $05 + (+62,+62)",0],[2,189,415,"$00 + (+62,+62)",0],[2,190,87,"$00 + (+175,+107)",0],[2,121,142,"$00 + (+62,+62)",0],[2,120,54,"$00 + (+22,−62)",0],[2,868,668,"$00 + (+62,+62)",0],[1,386,6],[2,387,203,"−$06 + (+38240,+37626)",6],[2,577,324,"$06 + (+71,+161)",6],[2,791,547,"$06 + (+132,+108)",6],[2,790,622,"−$06 + (+38372,+37734)",6],[3,1,514,"$01 = (18917,18935)",[54,53,115,339,855,876,894,195,196],[]],[1,405,7],[2,406,216,"$07 + (+19,−39)",7],[2,861,656,"$07 + (+12,+66)",7],[2,885,716,"$07 + (+19,−39)",7],[2,208,790,"$07 + (+146,−179)",7],[1,408,8],[2,410,218,"2·$08 + (−18729,−18696)",8],[3,2,532,"$02 = (18665,18890)",[163,162,89,687,88],[]],[2,887,730,"−$08 + (+37192,+36340)",8],[1,582,9],[2,254,328,"$09 + (+53,−72)",9],[2,556,444,"$09 + (+53,−72)",9],[2,883,709,"$09 + (+1,−90)",9],[1,689,10],[2,690,406,"$0A + (−169,−12)",10],[2,443,515,"$0A + (+30,−259)",10],[2,367,727,"$0A + (+30,−259)",10],[2,366,189,"$0A + (−51,−365)",10],[2,707,422,"$0A + (+30,−259)",10],[1,794,11],[2,795,518,"2·$0B + (−19015,−18434)",11],[2,30,588,"$0B + (+260,−206)",11],[2,891,761,"½·$0B + (+9345.5,+9783)",11],[2,31,12,"$0B + (+128,−243)",11],[1,84,12],[2,85,33,"$0C + (−74,−19)",12],[2,141,633,"$0C + (+107,+235)",12],[2,142,63,"−$0C + (+38019,+39519)",12],[2,848,611,"−$0C + (+37912,+39284)",12],[0,58,788],[1,106,13],[2,692,408,"$0D + (−10,+152)",13],[2,105,729,"−$0D + (+39754,+38262)",13],[0,104,45],[1,118,14],[2,119,53,"2·$03 − $0E",3],[2,82,201,"$0E + (−111,−133)",14],[2,83,784,"2·$03 − $0E + (−111,−133)",3],[3,3,32,"$03 = (18780,18022)",[282,281,593,117,851],[119,14,83,14]],[1,792,15],[2,122,516,"$0F + (−56,+379)",15],[2,866,660,"½·$0E + ½·$0F",14],[2,827,686,"$0F + (−61,+79)",15],[2,101,55,"$0F",15],[2,590,583,"$0F + (−2,+24)",15],[2,589,334,"½·$0F + (+8961,+9426.5)",15],[1,177,16],[2,484,261,"−$10 + (+38434,+37452)",16],[2,210,404,"$10 + (−85,+13)",16],[2,209,95,"$10",16],[2,776,490,"$10 + (+102,+34)",16],[2,232,777,"$10",16],[1,231,17],[2,233,108,"−$10 + 2·$11",16],[2,715,430,"$11 + (−175,+72)",17],[2,503,632,"$11 + (+6,−3)",17],[1,188,18],[2,187,86,"$12 + (−21,−250)",18],[2,700,507,"$12 + (+82,−180)",18],[2,481,417,"$12",18],[2,480,260,"½·$12 + (+9130.5,+9596.5)",18],[1,226,19],[2,227,592,"2·$13 + (−18542,−19063)",19],[2,892,762,"$13 + (+147,+29)",19],[0,228,106],[1,244,20],[2,546,302,"$0E + 2·$14 + (−37560,−36044)",14],[2,132,663,"$14 + (−6,+108)",20],[2,133,60,"$14 + (−33,−151)",20],[2,859,672,"$14 + (−6,+108)",20],[2,558,654,"$14 + (−41,+371)",20],[1,267,21],[2,266,125,"$15 + (+180,+280)",21],[2,274,280,"$15 + (+180,+280)",21],[1,286,22],[2,287,137,"$16 + (+84,+92)",22],[2,465,589,"$16 + (+217,+342)",22],[1,215,23],[2,216,98,"$17 + (−267,−46)",23],[2,248,249,"−$16 + 2·$17 + (−217,−342)",22],[2,247,116,"$16 + (+217,+342)",22],[1,304,24],[2,303,148,"−$18 + (+38266,+37916)",24],[2,490,267,"$18 + (+124,−59)",24],[0,413,711],[0,412,220],[1,308,25],[2,307,151,"$19 + (+194,−123)",25],[2,551,306,"$19 + (+15,−108)",25],[2,758,534,"−$19 + (+37845,+39434)",25],[2,757,471,"−$19 + (+37830,+39542)",25],[0,653,486],[0,371,381],[0,235,194],[0,234,109],[1,444,26],[2,445,236,"2·$0A − $1A + (+60,−518)",10],[2,505,277,"$1A + (+170,−50)",26],[2,818,569,"$0A + (+30,−259)",10],[2,781,626,"$0A + (−111,−139)",10],[2,732,498,"$0A + (+30,−259)",10],[1,567,27],[2,566,317,"$1B + (+28,+48)",27],[2,681,440,"$1B + (+28,+48)",27],[2,733,549,"$1B + (−32,−67)",27],[2,664,447,"$1B + (+28,+48)",27],[2,665,390,"2·$1B + (−18657,−19070)",27],[2,619,525,"2·$1B + (−18516,−18871)",27],[2,618,357,"2·$1B + (−18657,−19070)",27],[1,621,28],[2,663,389,"−$15 + 2·$1C",21],[2,841,615,"$1C + (+8,−306)",28],[1,328,29],[2,201,165,"$1D + (+188,−10)",29],[2,840,602,"−$1C + 2·$1D + (−8,+306)",28],[1,657,30],[2,658,385,"−$1E + (+37084,+38126)",30],[2,564,649,"$1E + (+152,−37)",30],[1,662,31],[2,719,435,"2·$1F + (−19191,−19107)",31],[2,881,701,"$1F + (−320,−58)",31],[2,739,800,"2·$07 − $1F + (+358,−20)",7],[2,661,455,"2·$07 − $1F + (+678,+38)",7],[2,660,388,"$07 + (+339,+19)",7],[1,684,32],[2,683,401,"2·$1B − $20",27],[2,650,603,"$20 + (−50,−283)",32],[2,400,376,"$20 + (+4,−269)",32],[2,401,213,"$20 + (+31,−88)",32],[2,449,238,"$20 + (+85,−196)",32],[1,723,33],[2,821,572,"$21 + (+96,−128)",33],[2,872,676,"2·$10 − $21 + (+204,+68)",16],[2,774,739,"2·$0A − $21 + (−36,−390)",10],[2,722,488,"2·$0A − $21 + (−132,−262)",10],[2,721,436,"$0A + (−66,−131)",10],[1,724,34],[2,561,437,"$22 + (+77,+52)",34],[2,886,722,"$22 + (+2,+62)",34],[2,562,312,"−$22 + (+38515,+36112)",34],[2,743,646,"−$22 + (+38438,+36060)",34],[0,742,459],[1,277,35],[2,750,463,"−$23 + (+37208,+35638)",35],[2,275,574,"½·$23 + (+9609.5,+9015)",35],[0,276,132],[1,606,36],[2,605,344,"$24 + (+137,−300)",36],[2,763,476,"$24",36],[2,804,537,"−2·$22 − $24 + (+76876,+72120)",34],[1,737,37],[2,436,452,"$25 + (+148,−261)",37],[2,403,620,"2·$24 − $25",36],[2,897,801,"½·$25 + (+9442,+9093)",37],[2,402,214,"2·$24 − $25 + (+148,−261)",36],[2,435,231,"$24 + (+148,−261)",36],[2,639,546,"$24 + (+301,−309)",36],[2,638,367,"$24 + (+148,−261)",36],[2,712,797,"−$15 + 2·$24 + (+116,−802)",21],[1,847,38],[2,846,610,"4·$0B − $26 + (−38030,−36868)",11],[3,11,738,"$0B = (19117,18232)",[794,795,30,891,31],[846,38]],[1,394,39],[2,376,250,"½·$27 + (+9476.5,+9444)",39],[2,896,792,"−$26 + 2·$27",38],[2,377,197,"½·$27 + (+9271.5,+9618)",39],[2,771,560,"½·$27 + (+9476.5,+9444)",39],[1,4,40],[2,5,1,"−$28 + (+40556,+39876)",40],[2,388,204,"−$28 + (+40488,+39646)",40],[2,547,599,"$28 + (−68,−230)",40],[0,511,303],[0,512,283],[1,12,41],[2,11,4,"$29 + (−166,+34)",41],[2,236,311,"$29 + (−166,+34)",41],[1,13,42],[2,14,5,"$2A + (−113,−84)",42],[2,149,638,"$2A + (−113,−84)",42],[2,150,68,"$2A + (−326,−80)",42],[1,21,43],[2,22,8,"$2B + (−81,+133)",43],[2,718,434,"−$2B + (+38438,+37580)",43],[2,864,737,"−$2B + (+38357,+37713)",43],[0,113,658],[0,112,49],[0,670,680],[1,37,44],[2,38,15,"$2C + (−8,+306)",44],[2,620,358,"½·$1C + ½·$2C + (−4,+153)",28],[2,669,628,"½·$1C + ½·$2C + (+4,−153)",28],[2,598,392,"0.25·$1C + 0.25·$2C + (+9571,+9385)",28],[1,59,45],[2,60,24,"−$2D + (+37912,+39284)",45],[2,94,40,"−$2D + (+37983,+39021)",45],[2,504,276,"2·$11 + $2D + (−37971,−39027)",17],[3,17,787,"$11 = (19021,19382)",[231,715,503],[504,45]],[1,79,46],[2,80,31,"$2E + (−30,−200)",46],[2,389,205,"$2E + (−30,−200)",46],[2,154,545,"$2E + (+100,−123)",46],[2,64,774,"$2E + (−92,−286)",46],[2,155,71,"2·$2E + (−19230,−19364)",46],[1,65,47],[2,66,26,"2·$2E − $2F + (−184,−572)",46],[2,151,69,"$2F + (−37,−224)",47],[2,251,377,"2·$2E − $2F + (−221,−796)",46],[2,250,118,"$2E + (−129,−510)",46],[2,131,152,"$2E + (−231,−425)",46],[1,130,48],[2,129,59,"½·$2E + ½·$30 + (−115.5,−212.5)",46],[2,69,347,"$2E + (−231,−425)",46],[2,813,562,"$30 + (+159,+68)",48],[1,67,49],[2,68,27,"−$2E + 2·$31 + (+231,+425)",46],[3,46,726,"$2E = (19043,19463)",[79,80,389,154,64,155,250,131,69],[66,47,251,47,129,48,68,49]],[1,98,50],[2,56,42,"$32 + (+189,+141)",50],[2,348,176,"−$04 + 2·$32 + (+119,−204)",4],[2,314,256,"−$04 + 2·$32 + (+85,+78)",4],[2,313,156,"−$04 + 2·$32 + (+119,−204)",4],[1,55,51],[2,57,23,"−$32 + 2·$33 + (−189,−141)",50],[2,315,157,"−$32 + 2·$33 + (+8,−205)",50],[2,587,332,"$33 + (+121,−84)",51],[2,515,614,"−$32 + 2·$33 + (−189,−141)",50],[2,514,284,"−$32 + 2·$33 + (−200,−156)",50],[2,649,374,"−$32 + 2·$33 + (−120,−30)",50],[2,272,687,"−$32 + 2·$33 + (−200,−156)",50],[2,273,130,"−$15 − 2·$32 + 4·$33 + (−580,−592)",21],[2,299,643,"−$15 − 2·$32 + 4·$33 + (−354,−444)",21],[1,99,52],[2,100,43,"−$0F + 2·$34",15],[3,15,414,"$0F = (18278,18797)",[792,122,827,101,590,589],[100,52]],[1,116,53],[2,9,52,"½·$33 + ½·$35",51],[2,165,76,"$35 + (−41,−11)",53],[2,693,445,"$35 + (−5,+113)",53],[2,648,409,"$35 + (−41,−11)",53],[1,152,54],[2,153,70,"$36 + (+220,+62)",54],[2,352,180,"$36",54],[2,519,552,"$36 + (+120,−206)",54],[2,518,287,"$36 + (+278,+49)",54],[2,501,673,"$36 + (+120,−206)",54],[2,502,274,"$36 + (+370,−164)",54],[2,553,763,"$36 + (+120,−206)",54],[1,173,55],[2,174,81,"2·$37 + (−19170,−19641)",55],[3,44,510,"$2C = −$1C + (+38348,+38976)",[620,669,598],[37,28,38,28]],[1,176,56],[2,178,82,"−$10 + 2·$38",16],[3,16,102,"$10 = (18961,19767)",[177,484,210,209,776,232,233],[872,33,178,56]],[1,191,57],[2,192,88,"$39 + (−64,−129)",57],[2,800,530,"$39 + (−66,−154)",57],[2,40,553,"$39 + (−266,−55)",57],[1,39,58],[2,41,16,"−$39 + 2·$3A + (+266,+55)",57],[3,57,113,"$39 = $14 + (+266,+55)",[],[191,20,192,20,800,20,40,20,41,20]],[1,202,59],[2,200,92,"½·$1D + ½·$3B + (+94,−5)",29],[2,853,625,"$3B + (−188,+10)",59],[2,871,736,"½·$1D + ½·$3B + (−94,+5)",29],[2,431,675,"½·$1D + ½·$3B + (+117,−193)",29],[1,433,60],[2,432,229,"$1D + $3B − $3C + (+234,−386)",29],[2,870,674,"$3C + (−253,−73)",60],[2,43,732,"½·$1D + ½·$3B + (+117,−193)",29],[2,42,17,"0.25·$1D + ½·$2A + 0.25·$3B + (+2,−138.5)",29],[1,204,61],[2,205,93,"−$3D + (+39454,+38624)",61],[2,462,247,"−2·$3D + (+59077,+58183)",61],[2,676,744,"$3D + (+235,+210)",61],[1,218,62],[2,217,99,"$3E + (−94,−118)",62],[2,353,181,"$3E + (+77,+353)",62],[2,793,579,"$3E",62],[2,740,517,"$3E + (−261,+43)",62],[2,474,457,"$3E",62],[1,496,63],[2,497,271,"$3F + (−291,−240)",63],[2,874,683,"2·$3E − $3F + (−188,−236)",62],[2,440,783,"$3E + (−94,−118)",62],[1,221,64],[2,222,101,"$40 + (+148,+7)",64],[2,570,337,"2·$12 − $40 + (−148,−7)",18],[2,571,595,"−$40 + (+37838,+37932)",64],[3,18,319,"$12 = (19067,18973)",[188,187,700,481,480],[570,64]],[1,237,65],[2,238,110,"2·$29 − $41 + (−332,+68)",41],[2,268,127,"2·$29 − $41 + (−302,+160)",41],[2,330,354,"$41 + (+30,+92)",65],[2,329,166,"$29 + (−136,+126)",41],[2,487,263,"$29 + (−199,+174)",41],[2,809,544,"$29 + (−89,+368)",41],[2,161,760,"$29 + (−199,+174)",41],[1,159,66],[2,160,73,"−$29 + 2·$42 + (+199,−174)",41],[3,59,456,"$3B = −$1D + 2·$29 + (−586,+358)",[],[202,29,200,41,853,29,871,41,431,41,432,41,43,41,42,41]],[1,242,67],[2,243,112,"$43 + (+259,−130)",67],[2,365,188,"$43 + (+259,−130)",67],[2,473,662,"½·$20 + ½·$43 + (+129.5,−65)",32],[2,158,255,"−½·$20 + 2·$29 − ½·$43 + (−481.5,+37)",32],[1,485,68],[2,486,282,"2·$43 − $44 + (+518,−260)",67],[2,889,751,"−$0C + 2·$44 + (−107,−235)",12],[2,134,262,"$43 + (+259,−130)",67],[1,136,69],[2,135,61,"2·$43 − $45 + (+518,−260)",67],[2,895,798,"$45 + (+327,−80)",69],[1,157,70],[2,156,72,"−0.25·$20 + $29 − 0.25·$43 + ½·$46 + (−240.75,+18.5)",32],[2,787,508,"$46 + (+38,+162)",70],[2,826,753,"$46 + (+269,+32)",70],[2,528,582,"$46 + (+38,+162)",70],[1,220,71],[2,219,100,"$47 + (+187,+92)",71],[2,283,191,"4·$43 − 2·$45 − $47 + (+1036,−520)",67],[2,284,135,"4·$43 − 2·$45 − $47 + (+1223,−428)",67],[2,455,448,"2·$43 − $45 + (+705,−168)",67],[1,245,72],[2,246,115,"$48 + (−68,−90)",72],[2,73,526,"½·$48 + (+9985.5,+9775.5)",72],[1,702,73],[2,703,419,"−4·$3D − $49 + (+118154,+116366)",61],[3,72,794,"$48 = −2·$3D + (+59145,+58273)",[],[245,61,246,61,73,61]],[1,772,74],[2,773,485,"−$49 + 2·$4A",73],[2,672,789,"$4A + (+24,−225)",74],[2,671,393,"$4A",74],[2,584,752,"−$4A + (+38118,+39190)",74],[1,74,75],[2,75,29,"−2·$3D − $4B + (+79116,+77824)",61],[3,61,693,"$3D = (19730,19315)",[204,205,462,676,245,246,73],[703,73,75,75]],[1,252,76],[2,253,119,"−$09 + 2·$4C + (−53,+72)",9],[3,9,359,"$09 = (18823,19805)",[582,254,556,883],[253,76]],[1,289,77],[2,290,138,"2·$04 − $4D + (−238,+408)",4],[2,760,473,"$4D + (+143,+75)",77],[2,858,642,"2·$04 − $4D + (−95,+483)",4],[3,10,786,"$0A = $04 + (+90,+410)",[],[689,4,690,4,443,4,367,4,366,4,707,4,445,4,818,4,781,4,732,4,774,4,722,4,721,4]],[1,298,78],[2,297,145,"−½·$15 − $32 + 2·$33 + ½·$4E + (−177,−222)",21],[2,842,605,"$4E + (+73,−176)",78],[2,332,629,"$4E",78],[2,331,167,"$4E + (+12,−199)",78],[1,323,79],[2,324,163,"$4F + (−417,+107)",79],[2,446,513,"$4F + (−417,+107)",79],[1,337,80],[2,338,170,"−$50 + (+38150,+38530)",80],[2,517,286,"−$50 + (+38250,+38338)",80],[2,814,563,"$50 + (+100,−192)",80],[0,603,612],[1,354,81],[2,355,182,"$51 + (−156,−61)",81],[2,537,298,"$51 + (−156,−61)",81],[1,363,82],[2,364,187,"−$2A + 2·$52 + (+113,+84)",42],[2,407,217,"−$2A + 2·$52 + (−3,−52)",42],[2,659,387,"−$2A + 2·$52 + (−167,−166)",42],[2,748,584,"$52 + (+190,−137)",82],[2,579,706,"−$2A + 2·$52 + (−3,−52)",42],[1,368,83],[2,369,190,"2·$2A − $53 + (−652,−160)",42],[3,42,728,"$2A = $1E + (+326,+80)",[],[13,30,14,30,149,30,150,30,42,30,364,30,407,30,659,30,579,30,369,30]],[1,378,84],[2,379,198,"½·$15 + $32 − 2·$33 − ½·$4E + 2·$54 + (+177,+222)",21],[3,78,352,"$4E = $15 + 2·$32 − 4·$33 + 2·$36 + (+354,+444)",[],[298,21,297,54,842,21,332,21,331,21,379,54]],[1,383,85],[2,384,200,"$55 + (−63,+128)",85],[2,675,483,"$27 − $55 + (+18953,+18888)",39],[2,674,528,"−$55 + (+37945,+37772)",85],[3,39,396,"$27 = (19055,18756)",[394,376,377,771],[675,85]],[1,393,86],[2,62,208,"2·$56 + (−19055,−18756)",86],[2,714,554,"½·$56 + (+9332.5,+9445)",86],[2,713,427,"−2·$15 + 4·$24 − ½·$56 + (−9100.5,−11049)",21],[1,61,87],[2,63,25,"−2·$56 + 2·$57 + (+19055,+18756)",86],[3,86,209,"$56 = (18907,18892)",[393,62,714],[63,87]],[1,398,88],[2,399,212,"$58 + (+91,−108)",88],[2,488,264,"$58 + (+91,−108)",88],[2,716,432,"$58 + (+240,−283)",88],[2,334,529,"$58 + (+91,−108)",88],[1,87,89],[2,86,34,"$59 + (+139,−25)",89],[2,335,169,"2·$58 − $59 + (+182,−216)",88],[2,632,364,"2·$58 − $59 + (+321,−241)",88],[2,310,428,"$58 + (+230,−133)",88],[2,311,154,"$58 + (+109,−330)",88],[1,380,90],[2,382,199,"2·$5A + (−18658,−18883)",90],[2,588,333,"½·$58 + ½·$5A + (+54.5,−165)",88],[2,578,380,"$58 + (+109,−330)",88],[2,580,325,"$1E − 2·$52 + 2·$58 + (+547,−528)",30],[2,833,597,"½·$1E − $52 + $58 + (+9863.5,+9214)",30],[1,415,91],[2,416,222,"2·$5B + (−18856,−19562)",91],[3,88,309,"$58 = (18765,19670)",[398,399,488,716,334,310,311,578],[335,89,632,89,588,90]],[1,429,92],[2,430,228,"$5C + (+15,+28)",92],[2,461,246,"2·$15 + 4·$32 − 8·$33 + 4·$36 − $5C + (+732,+490)",21],[2,738,453,"2·$15 + 4·$32 − 8·$33 + 4·$36 − $5C + (+747,+518)",21],[2,704,661,"$15 + 2·$32 − 4·$33 + 2·$36 + (+381,+273)",21],[2,705,420,"$15 + 2·$32 − 4·$33 + 2·$36 + (+276,+430)",21],[1,184,93],[2,186,85,"2·$5D + (−19036,−18100)",93],[3,54,703,"$36 = −½·$15 − $32 + 2·$33 + (+9380,+8835)",[298,842,332,331,704,705],[152,21,153,21,352,21,519,21,518,21,501,21,502,21,553,21,297,21,379,21,461,92,738,92]],[1,447,94],[2,448,237,"2·$4F − $5E + (−834,+214)",79],[3,79,741,"$4F = $20 + (+502,−303)",[],[323,32,324,32,446,32,448,32]],[1,456,95],[2,457,241,"4·$43 − 2·$45 − $5F + (+1410,−336)",67],[3,69,449,"$45 = 2·$43 + (−18489,−19428)",[135,455],[136,67,895,67,283,71,284,71,457,95]],[1,475,96],[2,476,257,"2·$3E − $60",62],[3,62,731,"$3E = (18596,18170)",[218,217,353,793,740,474,440],[874,63,476,96]],[1,506,97],[2,507,278,"$61 + (+82,−84)",97],[2,573,321,"$61 + (−260,+169)",97],[2,706,421,"$61 + (+82,−84)",97],[2,261,429,"½·$61 + (+9581.5,+9456.5)",97],[2,635,641,"$61 + (+82,−84)",97],[1,262,98],[2,263,123,"$61 − $62 + (+19163,+18913)",97],[2,516,285,"$62 + (+94,−143)",98],[2,867,664,"2·$20 − $62 + (+76,−249)",32],[3,97,746,"$61 = 2·$20 + (−19181,−19019)",[],[506,32,507,32,573,32,706,32,261,32,635,32,263,32]],[1,509,99],[2,508,279,"$63 + (+346,+202)",99],[2,655,446,"2·$04 − $63 + (+240,+302)",4],[2,656,384,"2·$04 − $63 + (+586,+504)",4],[2,761,559,"$04 + (+466,+353)",4],[2,295,474,"$04 + (+440,+597)",4],[1,529,100],[2,530,294,"2·$46 − $64 + (+76,+324)",70],[2,779,596,"2·$46 − $64 + (−24,+272)",70],[2,780,759,"$64 + (−100,−52)",100],[2,194,495,"$46 + (−62,+110)",70],[1,107,101],[2,15,46,"$65 + (+259,−8)",101],[2,193,89,"½·$46 + ½·$65 + (−31,+55)",70],[2,545,773,"½·$46 + ½·$65 + (+273,−13)",70],[1,533,102],[2,534,296,"$66 + (−254,+19)",102],[2,95,315,"−$1E + 2·$66 + (−660,+75)",30],[2,599,340,"2·$66 + (−19158,−19129)",102],[2,877,775,"2·$66 + (−19376,−19152)",102],[2,839,697,"2·$66 + (−19158,−19129)",102],[1,96,103],[2,97,41,"−2·$1E + 4·$66 − $67 + (−1320,+150)",30],[3,102,66,"$66 = ½·$1E + (+9924.5,+9684)",[95],[533,30,534,30,599,30,877,30,839,30,97,103]],[1,206,104],[2,207,94,"−$07 + 2·$68 + (−146,+179)",7],[3,30,601,"$1E = $07 + (−545,−418)",[],[657,7,658,7,564,7,13,7,14,7,149,7,150,7,42,7,364,7,407,7,659,7,579,7,369,7,580,7,833,7,533,7,534,7,599,7,877,7,839,7]],[1,552,105],[2,554,307,"½·$15 + $32 − 2·$33 + 2·$69 + (−9500,−8629)",21],[3,51,758,"$33 = 0.25·$15 + ½·$32 + (+4872.5,+4680)",[273,299,152,153,352,519,518,501,502,553,297],[55,21,57,21,315,21,587,21,515,21,514,21,649,21,272,21,9,21,379,84,554,105]],[1,555,106],[2,557,308,"2·$6A + (−18876,−19733)",106],[3,74,491,"$4A = (18876,19733)",[772,672,671,584],[]],[1,559,107],[2,560,310,"2·$14 − $6B + (−82,+742)",20],[3,20,454,"$14 = (19132,19211)",[244,132,133,859,558,191,192,800,40],[41,58,560,107]],[1,574,108],[2,541,322,"2·$6C + (−19232,−19655)",108],[2,747,462,"½·$52 + ½·$6C + (+95,−68.5)",82],[2,823,578,"½·$52 + ½·$6C + (+535,+119.5)",82],[2,865,659,"½·$52 + ½·$6C + (+95,−68.5)",82],[1,180,109],[2,179,83,"$6D + (−9,+109)",109],[2,542,300,"4·$6C − $6D + (−38464,−39310)",108],[2,302,587,"4·$6C − $6D + (−38473,−39201)",108],[2,301,147,"2·$6C + (−19241,−19546)",108],[2,169,631,"−2·$6C + (+57095,+58744)",108],[1,170,110],[2,171,79,"−4·$6C − $6E + (+114190,+117488)",108],[3,108,566,"$6C = (19202,19589)",[574,541,301,169],[542,109,302,109,171,110]],[1,585,111],[2,586,330,"−$6F + (+38484,+38914)",111],[3,82,694,"$52 = (19092,19462)",[363,748,747,823,865],[]],[1,612,112],[2,613,353,"−$70 + (+39202,+39482)",112],[3,7,745,"$07 = (19262,19722)",[405,406,861,885,208,657,658,564,660,13,14,149,150,364,407,659,579,580,833,533,534,599,877,839],[739,31,661,31,42,41,369,83,207,104]],[1,633,113],[2,634,365,"−2·$20 + 2·$71 + (+19099,+19103)",32],[3,32,497,"$20 = (19145,19105)",[684,650,400,401,449,323,324,446,506,507,573,706,261,635],[473,67,158,41,156,41,448,94,263,98,867,98,634,113]],[1,680,114],[2,679,399,"½·$1B + ½·$72 + (+14,+24)",27],[2,729,442,"$72 + (−66,−286)",114],[2,849,616,"$72",114],[2,820,705,"$72 + (−256,−271)",114],[2,806,571,"2·$72 + (−19054,−19605)",114],[2,805,538,"$72 + (−477,−390)",114],[2,882,793,"$72 + (−607,−401)",114],[2,438,702,"−4·$15 + 8·$24 − $72 + (−36501,−40589)",21],[1,373,115],[2,374,196,"2·$73 + (−18262,−17838)",115],[2,437,232,"−2·$15 + 4·$24 − ½·$72 + ½·$73 + (−18250.5,−20294.5)",21],[1,439,116],[2,441,234,"2·$74 + (−18502,−18052)",116],[3,115,481,"$73 = 4·$15 − 8·$24 + $72 + (+73505,+76693)",[437],[373,21,374,21]],[1,478,117],[2,479,259,"−$75 + (+37566,+38402)",117],[3,114,500,"$72 = −$1B + (+37538,+38354)",[679],[680,27,729,27,849,27,820,27,806,27,805,27,882,27]],[1,710,118],[2,711,426,"16·$15 − 4·$1B − 32·$24 − $76 + (+407648,+424512)",21],[3,36,590,"$24 = ½·$15 − 0.125·$1B + (+11562,+12134.5)",[438,373,374],[606,21,605,21,763,21,804,21,403,21,402,21,435,21,639,21,638,21,712,27,713,27,711,118]],[1,744,119],[2,745,461,"2·$77 + (−19389,−18973)",119],[2,755,469,"$77 + (+201,+72)",119],[1,326,120],[2,327,164,"−$78 + (+37286,+38558)",120],[3,119,484,"$77 = (19016,19126)",[744,745,755],[]],[1,568,121],[2,569,318,"2·$29 − $79 + (−332,+68)",41],[3,41,608,"$29 = (19383,19164)",[12,11,236,200,871,431,43,42,329,487,809,161],[432,60,238,65,268,65,160,66,158,67,156,67,569,121]],[1,828,122],[2,829,586,"2·$16 − $7A",22],[3,50,696,"$32 = ½·$04 + ½·$16 + (−59.5,+102)",[],[98,4,56,4,348,22,314,22,313,22,55,4,587,4,9,4]],[1,862,123],[2,863,657,"−$51 + 2·$7B + (+156,+61)",81],[3,81,743,"$51 = $00 + (+218,+123)",[],[354,0,355,0,537,0,863,0]],[1,879,124],[2,880,699,"−$7C + (+37328,+38166)",124],[3,27,765,"$1B = 4·$15 + (−56816,−55588)",[606,605,763,435,639,638],[567,21,566,21,681,21,733,21,664,21,665,21,619,21,618,21,683,21,804,34,403,37,402,37,712,21,713,21,680,21,729,21,849,21,820,21,806,21,805,21,882,21]],[1,6,125],[2,7,2,"$7D + (−168,−168)",125],[1,361,126],[2,362,186,"−$7D + 2·$7E",125],[3,125,778,"$7D = 2·$43 + (−18162,−19508)",[],[6,67,7,67,362,67]],[1,452,127],[2,454,240,"2·$7F + (−19066,−18854)",127],[3,67,416,"$43 = (18614,19181)",[242,243,365,473,158,134,136,895,6,7],[486,68,156,70,362,126]],[1,527,128],[2,698,413,"$80 + (−141,−91)",128],[1,526,129],[2,18,293,"½·$80 + ½·$81",128],[2,788,509,"½·$80 + ½·$81",128],[1,19,130],[2,20,7,"$80 + $81 − $82",128],[2,78,202,"$82 + (−48,+137)",130],[2,77,548,"$80 + $81 − $82 + (−48,+137)",128],[2,76,30,"½·$80 + ½·$81 + (−48,+137)",128],[1,646,131],[2,647,373,"−$35 + 2·$83 + (+41,+11)",53],[3,129,679,"$81 = 2·$35 − $80 + (−82,−22)",[],[526,53,18,53,788,53,20,53,77,53,76,53]],[1,8,132],[2,10,3,"−0.125·$04 − 0.125·$15 − 0.125·$16 − ½·$35 + 2·$84 + (−2421.375,−2365.5)",4],[2,93,39,"0.125·$04 + 0.125·$15 + 0.125·$16 + ½·$35 + (+2421.375,+2365.5)",4],[1,636,133],[2,637,366,"−0.125·$04 − 0.125·$15 − 0.125·$16 − ½·$35 + 2·$85 + (−2421.375,−2365.5)",4],[3,53,386,"$35 = 2·$00 − 0.25·$04 − 0.25·$15 − 0.25·$16 + (−4718.75,−4607)",[],[116,0,9,0,165,0,693,0,648,0,526,0,18,0,788,0,20,0,77,0,76,0,647,0,10,0,93,0,637,0]],[1,16,134],[2,17,6,"2·$65 − $86 + (+518,−16)",101],[2,110,193,"$65 + (+259,−8)",101],[1,108,135],[2,109,47,"−$65 + 2·$87 + (−259,+8)",101],[1,239,136],[2,581,326,"2·$88 + (−19334,−19137)",136],[1,240,137],[2,241,111,"2·$88 − $89",136],[3,136,785,"$88 = 2·$00 − 0.25·$04 − 0.25·$15 − 0.25·$16 + (−4807.75,−4481)",[],[239,0,581,0,241,0]],[1,395,138],[2,396,210,"$46 − $8A + (+19405,+19222)",70],[3,70,460,"$46 = 8·$00 − $04 − $15 − $16 + (−77304,−75420)",[],[157,0,156,0,787,0,826,0,528,0,530,0,779,0,194,0,193,0,545,0,396,0]],[1,269,139],[2,270,128,"2·$8B + (−18592,−19229)",139],[0,831,594],[2,725,742,"−8·$15 + (+169473,+168704)",21],[1,343,140],[2,345,174,"2·$8C + (−18369,−19456)",140],[3,21,438,"$15 = (18888,18656)",[267,266,274,567,566,681,733,664,665,619,618,683,712,57,315,515,514,649,272,713,680,729,849,820,806,805,882,725],[663,28]],[1,279,141],[2,280,143,"2·$04 − $8D + (+880,+1194)",4],[2,278,133,"$04 + (+440,+597)",4],[1,602,142],[2,604,343,"2·$8E + (−19175,−19073)",142],[3,4,501,"$04 = (18735,18476)",[292,293,611,341,288,342,798,347,689,690,443,367,366,707,818,781,732,721,761,295,278],[445,26,774,33,722,33,98,22,56,22,55,22,587,22,290,77,858,77,655,99,656,99,280,141]],[1,498,143],[2,709,424,"½·$8F + (+9938.5,+9565.5)",143],[1,499,144],[2,500,273,"2·$8F − $90",143],[3,143,522,"$8F = (20211,18879)",[498,709],[500,144]],[1,543,145],[2,544,301,"−4·$00 + ½·$16 − ½·$65 + 2·$91 + (+57190.5,+56289)",0],[3,101,550,"$65 = −8·$00 + $16 + (+154469,+150588)",[193,545],[107,0,15,0,17,0,110,0,109,0,544,145]],[1,538,146],[2,539,606,"2·$92 + (−18895,−19074)",146],[0,540,299],[1,667,147],[2,668,391,"2·$93 + (−18895,−19074)",147],[3,22,677,"$16 = (18678,18732)",[286,287,465,247,98,56,348,314,313,55,587],[248,23,829,122]],[1,591,148],[2,592,335,"16·$00 + 4·$87 − $94 + (−346812,−338624)",0],[2,807,780,"8·$00 + 2·$87 + (−173406,−169312)",0],[1,685,149],[2,686,402,"−$95 + (+39736,+39588)",149],[3,135,539,"$87 = −4·$00 + (+96637,+94553)",[109,807],[108,0,592,148]],[1,677,150],[2,678,398,"−$96 + (+39930,+39050)",150],[0,785,505],[1,769,151],[2,770,482,"−8·$00 − $97 + (+193274,+189106)",0],[3,0,718,"$00 = (19168,18757)",[784,189,190,121,120,868,116,9,165,693,648,157,156,787,826,528,354,355,537,194,107,15,18,788,76,93,110,108,239,581],[782,5,822,5,699,5,530,100,779,100,863,123,526,128,20,130,77,130,647,131,10,132,637,133,17,134,241,137,396,138,770,151]]],"stall":173,"x":784};
+const css = getComputedStyle(document.documentElement), tok = n => css.getPropertyValue(n).trim();
+const COL = { ice: tok('--ice'), beam: tok('--beam'), solve: tok('--solve'), pend: tok('--pending'), target: tok('--target'), muted: tok('--muted'), line: tok('--line') };
+const KCOL = [COL.ice, COL.beam, COL.solve];
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const ease = u => { u = clamp(u, 0, 1); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; };
+const easeOut = u => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
+const MINUS = '−';
+
+/* ---------- puzzle data ---------- */
+const NP = D.names.length, XP = D.x, POS = D.pos, EV = D.events, NE = EV.length, STALL = D.stall;
+const idx = new Map(D.names.map((n, i) => [n, i]));
+const given = new Uint8Array(NP); D.given.forEach(p => { given[p] = 1; });
+const clues = D.lines.map(l => {
+  let m;
+  if ((m = l.match(/^(\w+) is at /))) return { k: 'at', pts: [idx.get(m[1])] };
+  if ((m = l.match(/^(\w+) is ([+-]\d+),([+-]\d+) from (\w+)$/))) return { k: 'rel', a: m[1], dx: m[2], dy: m[3], b: m[4], pts: [idx.get(m[1]), idx.get(m[4])] };
+  m = l.match(/^(\w+) is between (\w+) and (\w+)$/);
+  return { k: 'mid', m: m[1], a: m[2], b: m[3], pts: [idx.get(m[1]), idx.get(m[2]), idx.get(m[3])] };
+});
+function formula(ci, name) {
+  const c = clues[ci];
+  if (c.k === 'rel') {
+    const off = '(' + c.dx.replace('-', MINUS) + ', ' + c.dy.replace('-', MINUS) + ')';
+    return name === c.a ? `${c.a} = ${c.b} + ${off}` : `${c.b} = ${c.a} ${MINUS} ${off}`;
+  }
+  if (name === c.m) return `${c.m} = (${c.a} + ${c.b}) / 2`;
+  return `${name} = 2·${c.m} ${MINUS} ${name === c.a ? c.b : c.a}`;
+}
+const xy = p => POS[p][0] + ', ' + POS[p][1];
+
+/* the points sit in two tight groups about 5,100 units apart, with no clue linking them. the chart shows
+   only the group that holds X; points of the other group are treated as off the chart */
+const SEC = [{ id: 'B', x0: 17700, y0: 17600 }], SW = 2900, SH = 2400;
+const sec = new Int8Array(NP).fill(-1);
+for (let p = 0; p < NP; p++) if (POS[p]) { if (POS[p][0] < 15000) POS[p] = null; else sec[p] = 0; }
+const N_GIVEN = D.given.filter(p => POS[p]).length;
+
+/* ---------- schedule: everything on screen is a pure function of time ---------- */
+const tG = new Float64Array(NP).fill(Infinity);   // becomes pending (hollow ring)
+const tF = new Float64Array(NP).fill(Infinity);   // position fixed
+const kind = new Uint8Array(NP);                  // 0 given, 1 direct, 2 solved in a group
+const avail = p => Math.min(tG[p], tF[p]);
+const anims = [];                                  // inference beams, assumptions, closing loops
+const T_SWEEP0 = 900, T_SWEEP = 3300, T_CHAIN = 5400;
+for (let p = 0; p < NP; p++) if (given[p] && POS[p]) tF[p] = T_SWEEP0 + (POS[p][0] - SEC[sec[p]].x0) / SW * T_SWEEP;
+
+function infer(e, s, gap, ghost, k) {
+  const child = e[1], c = clues[e[2]], parents = c.pts.filter(q => q !== child && POS[q]);
+  const A = clamp(gap, 340, 1500);
+  let form = 'rel';
+  if (c.k === 'mid') form = idx.get(c.m) === child ? 'mid' : 'rev';
+  if (ghost) tG[child] = s + 0.7 * A; else { tF[child] = s + 0.7 * A; kind[child] = k; }
+  const nm = D.names[child];
+  anims.push({ type: 'inf', s, A, child, parents, form, ghost, mid: c.k === 'mid' ? idx.get(c.m) : -1, used: 1,
+    text: `<b>${formula(e[2], nm)}</b>` + (ghost ? ' = pending' : ` = <b>(${xy(child)})</b>`), clue: D.lines[e[2]] });
+}
+let tNext = T_CHAIN;
+for (let i = 0, n = 0; i < STALL; i++) {
+  const e = EV[i], c = clues[e[2]];
+  if (!POS[e[1]]) continue;
+  let s = tNext;
+  c.pts.forEach(q => { if (q !== e[1] && POS[q]) s = Math.max(s, avail(q)); });
+  const gap = Math.max(50, 1700 * Math.pow(0.86, n++));
+  s -= Math.min(s - tNext, 0.15 * clamp(gap, 340, 1500));
+  infer(e, s, gap, false, 1);
+  tNext = s + gap;
+}
+let lastFix = 0; for (let p = 0; p < NP; p++) if (tF[p] < Infinity) lastFix = Math.max(lastFix, tF[p]);
+const T_STALL = Math.max(tNext, lastFix) + 700;
+tNext = T_STALL + 3600;
+let T_FINAL = 0, kk = 0;
+for (let i = STALL; i < NE; i++) {
+  const e = EV[i], slow = Math.pow(0.9, kk);
+  if (e[0] === 1) {
+    const p = e[1]; if (!POS[p]) continue;
+    const s = tNext, A = 900;
+    tG[p] = s + 0.3 * A;
+    anims.push({ type: 'sym', s, A, child: p, text: `assume a position for <b>${D.names[p]}</b> and carry it as pending`, clue: '' });
+    tNext = s + Math.max(70, 1500 * slow); kk++;
+  } else if (e[0] === 2 || e[0] === 0) {
+    const p = e[1]; if (!POS[p]) continue;
+    let s = tNext;
+    clues[e[2]].pts.forEach(q => { if (q !== p && POS[q]) s = Math.max(s, avail(q)); });
+    const gap = Math.max(40, 1300 * slow);
+    s -= Math.min(s - tNext, 0.15 * clamp(gap, 340, 1500));
+    infer(e, s, gap, e[0] === 2, 2);
+    tNext = s + gap; kk++;
+  } else {
+    const L = e[4].filter(p => POS[p]); if (!L.length) continue;
+    const last = i === NE - 1, pts = clues[e[2]].pts.filter(q => POS[q]);
+    let s = tNext + (last ? 1400 : 0);
+    pts.forEach(q => { s = Math.max(s, avail(q)); });
+    L.forEach(p => { s = Math.max(s, tG[p]); });
+    const src = pts.length ? pts : L;
+    const cx = src.reduce((n, q) => n + POS[q][0], 0) / src.length, cy = src.reduce((n, q) => n + POS[q][1], 0) / src.length;
+    const dist = p => Math.hypot(POS[p][0] - cx, POS[p][1] - cy);
+    const dmax = Math.max(60, ...L.map(dist)), dur = last ? 2200 : clamp(200 + dmax * 0.5, 300, 700), HOLD = last ? 900 : 280;
+    L.forEach(p => { tF[p] = s + HOLD + dist(p) / dmax * dur; kind[p] = 2; });
+    if (last) { tF[XP] = s + HOLD + dur + 1000; T_FINAL = s; }
+    anims.push({ type: 'loop', s, A: HOLD + dur + 500, hold: HOLD, dur, dmax, cx, cy, sec: sec[src[0]], pts, c: clues[e[2]], used: 1,
+      text: `loop closes on <b>${D.lines[e[2]]}</b> → ${L.length} position${L.length > 1 ? 's' : ''} lock`, clue: '' });
+    tNext = s + Math.max(260, 2000 * slow); kk++;
+  }
+}
+const T_X = tF[XP], T_ZOOM = 2800, TOTAL = T_X + 8500;
+anims.forEach((a, i) => { a.i = i; });
+const usedBefore = []; { let n = 0; anims.forEach(a => { n += a.used || 0; usedBefore.push(n); }); }
+const PHASES = [
+  { t: 0, name: '01 · Anchors', text: `${N_GIVEN} points in this sector come with a stated position.` },
+  { t: T_CHAIN - 300, name: '02 · Direct inference', text: 'A clue with one unknown point gives it away: an offset from a known point, or a midpoint between two.' },
+  { t: T_STALL, name: '03 · Simultaneous solve', text: 'No clue has only one unknown left. Positions are carried as pending until a clue ties a loop shut, then the whole group locks at once.' },
+  { t: T_FINAL, name: '04 · Target lock', text: 'The last loop closes around X.' }
+];
+
+/* ---------- canvas, layout, camera ---------- */
+const stage = document.getElementById('stage'), cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let W = 0, H = 0, s0 = 1, vhw = 0, vhh = 0, vcx = 0, vcy = 0;
+const LW = SW, LH = SH, ox = [0], oy = [0];
+const lx = new Float32Array(NP), ly = new Float32Array(NP), sx = new Float32Array(NP), sy = new Float32Array(NP);
+function layout() {
+  W = stage.clientWidth; H = stage.clientHeight;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // the chart frame fills the screen; the sector is fitted inside it at true proportions
+  const roomy = W / H > 1.5, mt = 84, mb = roomy ? 76 : 172, mx = 52;
+  s0 = Math.min((W - 2 * mx) / (LW + 60), (H - mt - mb) / LH);
+  vhw = (W - 2 * mx) / 2 / s0; vhh = (H - mt - mb) / 2 / s0;
+  vcx = W / 2; vcy = mt + (H - mt - mb) / 2;
+  for (let p = 0; p < NP; p++) if (POS[p]) { const S = SEC[sec[p]]; lx[p] = POS[p][0] - S.x0 + ox[sec[p]]; ly[p] = POS[p][1] - S.y0 + oy[sec[p]]; }
+}
+let zoom = 1, fx = 0, fy = 0, zt = 0;
+const SX = x => (x - fx) * s0 * zoom + vcx, SY = y => (y - fy) * s0 * zoom + vcy;
+function camera(T) {
+  zt = ease((T - T_X) / T_ZOOM);
+  const intro = easeOut(T / 3500);
+  zoom = (0.9 + 0.1 * intro) * (1 + 1.7 * zt);
+  fx = LW / 2 + (lx[XP] - LW / 2) * zt; fy = LH / 2 + (ly[XP] - LH / 2) * zt;
+  for (let p = 0; p < NP; p++) if (POS[p]) { sx[p] = SX(lx[p]); sy[p] = SY(ly[p]); }
+}
+
+const sprites = {};
+function glow(color) {
+  if (sprites[color]) return sprites[color];
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, rgba(color, 0.95)); gr.addColorStop(0.18, rgba(color, 0.5)); gr.addColorStop(0.5, rgba(color, 0.12)); gr.addColorStop(1, rgba(color, 0));
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return (sprites[color] = c);
+}
+const spr = (color, x, y, size, a) => { ctx.globalAlpha = a; ctx.drawImage(glow(color), x - size / 2, y - size / 2, size, size); };
+const ring = (x, y, r, color, a, w) => { if (a <= 0 || r <= 0) return; ctx.globalAlpha = a; ctx.strokeStyle = color; ctx.lineWidth = w || 1; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.stroke(); };
+const FONT_D = '"Chakra Petch", "Segoe UI", system-ui, sans-serif', FONT_M = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+
+/* ---------- chart furniture ---------- */
+function drawSectors(T) {
+  const S = SEC[0], a = easeOut((T - 150) / 900);
+  const L0 = LW / 2 - vhw, L1 = LW / 2 + vhw, T0 = LH / 2 - vhh, T1 = LH / 2 + vhh;
+  const x0 = SX(L0), x1 = SX(L1), y0 = SY(T0), y1 = SY(T1);
+  const vx0 = Math.ceil((S.x0 + L0) / 500) * 500, vy0 = Math.ceil((S.y0 + T0) / 500) * 500;
+  ctx.lineWidth = 1; ctx.strokeStyle = COL.line; ctx.globalAlpha = 0.55 * a;
+  ctx.beginPath();
+  for (let v = vx0; v < S.x0 + L1; v += 500) { const x = SX(v - S.x0); ctx.moveTo(x, y0); ctx.lineTo(x, y1); }
+  for (let v = vy0; v < S.y0 + T1; v += 500) { const y = SY(v - S.y0); ctx.moveTo(x0, y); ctx.lineTo(x1, y); }
+  ctx.stroke();
+  ctx.globalAlpha = 0.9 * a; ctx.strokeStyle = rgba(COL.muted, 0.8); const k = 16;
+  ctx.beginPath();
+  [[x0, y0, 1, 1], [x1, y0, -1, 1], [x0, y1, 1, -1], [x1, y1, -1, -1]].forEach(([x, y, dx, dy]) => { ctx.moveTo(x + dx * k, y); ctx.lineTo(x, y); ctx.lineTo(x, y + dy * k); });
+  ctx.stroke();
+  ctx.textBaseline = 'top'; ctx.font = '400 9.5px ' + FONT_M; ctx.fillStyle = COL.muted; ctx.globalAlpha = 0.6 * a;
+  ctx.textAlign = 'center';
+  for (let v = vx0; v < S.x0 + L1; v += 500) ctx.fillText(v, SX(v - S.x0), y1 + 6);
+  ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+  for (let v = vy0; v < S.y0 + T1; v += 500) ctx.fillText(v, x0 - 6, SY(v - S.y0));
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+  // opening sweep across the whole frame
+  const u = (T - T_SWEEP0) / T_SWEEP;
+  if (u > -0.02 && u < 1.04) {
+    const x = SX(SW * clamp(u, 0, 1)), g = ctx.createLinearGradient(x - 110, 0, x, 0), f = Math.min(1, (1.04 - u) * 12, (u + 0.02) * 12);
+    g.addColorStop(0, rgba(COL.beam, 0)); g.addColorStop(1, rgba(COL.beam, 0.16));
+    ctx.globalAlpha = f; ctx.fillStyle = g; ctx.fillRect(x - 110, y0, 110, y1 - y0);
+    ctx.strokeStyle = COL.beam; ctx.globalAlpha = 0.9 * f; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- links left behind by each inference ---------- */
+function drawLinks(T) {
+  const paths = [new Path2D(), new Path2D(), new Path2D()];   // direct, solved, pending
+  for (const a of anims) {
+    if (a.type !== 'inf' || T < a.s + 0.7 * a.A) continue;
+    const c = a.child, P = T < tF[c] ? paths[2] : paths[kind[c] === 1 ? 0 : 1];
+    for (const q of a.parents) { P.moveTo(sx[q], sy[q]); P.lineTo(sx[c], sy[c]); }
+  }
+  ctx.lineWidth = 1;
+  ctx.globalAlpha = 0.13; ctx.strokeStyle = COL.beam; ctx.stroke(paths[0]);
+  ctx.globalAlpha = 0.15; ctx.strokeStyle = COL.solve; ctx.stroke(paths[1]);
+  ctx.setLineDash([3, 5]); ctx.globalAlpha = 0.3; ctx.strokeStyle = COL.pend; ctx.stroke(paths[2]); ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- points ---------- */
+function drawPoints(T) {
+  const big = 1 + 0.45 * zt;
+  ctx.globalCompositeOperation = 'lighter';
+  for (let p = 0; p < NP; p++) {
+    if (!POS[p] || T < tF[p] || p === XP) continue;
+    const pop = Math.exp(-(T - tF[p]) / 220), col = KCOL[kind[p]];
+    spr(col, sx[p], sy[p], (given[p] ? 17 : 15) * big * (1 + 2.4 * pop), 0.75 + 0.25 * pop);
+    if (pop > 0.02) spr(COL.ice, sx[p], sy[p], 26 * big * pop, pop);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = '#ffffff';
+  for (let p = 0; p < NP; p++) {
+    if (!POS[p] || p === XP) continue;
+    if (T >= tF[p]) { ctx.globalAlpha = 0.95; ctx.beginPath(); ctx.arc(sx[p], sy[p], (given[p] ? 1.7 : 1.4) * big, 0, 6.2832); ctx.fill(); }
+    else if (T >= tG[p]) {
+      const a = easeOut((T - tG[p]) / 300), w = T / 900 + p * 1.7;
+      ring(sx[p] + Math.cos(w) * 1.3, sy[p] + Math.sin(w * 1.3) * 1.3, 3.1 * big, COL.pend, a * (0.55 + 0.25 * Math.sin(T / 420 + p)), 1);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- live inferences ---------- */
+function label(text, x, y, color, a, alignRight) {
+  if (a <= 0.01) return;
+  ctx.font = '500 10.5px ' + FONT_M; ctx.textBaseline = 'middle'; ctx.textAlign = alignRight ? 'right' : 'left';
+  const w = ctx.measureText(text).width, px = alignRight ? x - w - 4 : x - 4;
+  ctx.globalAlpha = a * 0.8; ctx.fillStyle = '#03070f'; ctx.fillRect(px, y - 8, w + 8, 16);
+  ctx.globalAlpha = a; ctx.fillStyle = color; ctx.fillText(text, x, y);
+  ctx.textAlign = 'left';
+}
+function mark(q, v, color, strong) {             // selection marker on a point that is being used
+  const a = Math.min(1, v * 6, (1 - v) * 4);
+  ring(sx[q], sy[q], 7.5, color, a * 0.95, 1.2);
+  ring(sx[q], sy[q], 7.5 + 16 * easeOut(v * 1.6), color, (1 - clamp(v * 1.6, 0, 1)) * 0.7, 1);
+  if (strong) { ctx.globalCompositeOperation = 'lighter'; spr(color, sx[q], sy[q], 34, a * 0.7); ctx.globalCompositeOperation = 'source-over'; }
+}
+function drawAnims(T) {
+  for (const a of anims) {
+    const u = (T - a.s) / a.A;
+    if (u < 0 || u > 1.7) continue;
+    if (a.type === 'sym') {
+      const c = a.child, col = c === XP ? COL.target : COL.pend, v = clamp(u, 0, 1);
+      ring(sx[c], sy[c], 30 * (1 - easeOut(v)) + 3, col, Math.min(1, v * 5) * (1 - v), 1.2);
+      if (a.A >= 800 && u < 1.5) label(D.names[c] + ' ?', sx[c] + 12, sy[c] - 12, col, Math.min(1, u * 4, (1.5 - u) * 3) * a.show, false);
+      continue;
+    }
+    if (a.type === 'loop') {
+      const t = T - a.s, hv = clamp(t / a.hold, 0, 1), col = COL.ice;
+      if (t < a.hold + 300) {
+        const al = Math.min(1, hv * 5) * clamp(1 - (t - a.hold) / 300, 0, 1);
+        ctx.globalAlpha = al * 0.9; ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.beginPath();
+        if (a.pts.length >= 2) { ctx.moveTo(sx[a.pts[a.pts.length - 2]], sy[a.pts[a.pts.length - 2]]); ctx.lineTo(sx[a.pts[a.pts.length - 1]], sy[a.pts[a.pts.length - 1]]); }
+        if (a.pts.length === 3) { ctx.moveTo(sx[a.pts[1]], sy[a.pts[1]]); ctx.lineTo(sx[a.pts[0]], sy[a.pts[0]]); ctx.lineTo(sx[a.pts[2]], sy[a.pts[2]]); }
+        ctx.stroke();
+        a.pts.forEach(q => { ring(sx[q], sy[q], 7.5, col, al, 1.3); ring(sx[q], sy[q], 7.5 + 14 * hv, col, al * (1 - hv) * 0.8, 1); });
+      }
+      const wv = (t - a.hold) / a.dur;
+      if (wv > 0 && wv < 1.25) {
+        const S = SEC[a.sec], x = SX(a.cx - S.x0 + ox[a.sec]), y = SY(a.cy - S.y0 + oy[a.sec]), r = wv * a.dmax * s0 * zoom;
+        ring(x, y, r, COL.solve, 0.6 * (1 - wv / 1.25), 1.5);
+        ring(x, y, r * 0.86, COL.solve, 0.22 * (1 - wv / 1.25), 5);
+      }
+      continue;
+    }
+    const c = a.child, col = a.ghost ? COL.pend : KCOL[kind[c]];
+    if (u < 0.78) a.parents.forEach(q => mark(q, u / 0.78, col, a.A > 900));
+    const b = ease((u - 0.16) / 0.54);
+    if (u >= 0.16 && u < 1) {
+      const fade = u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3;
+      ctx.lineWidth = 1.5; ctx.strokeStyle = col;
+      for (const q of a.parents) {
+        let x0 = sx[q], y0 = sy[q];
+        const x1 = x0 + (sx[c] - x0) * b, y1 = y0 + (sy[c] - y0) * b;
+        ctx.globalAlpha = 0.85 * fade; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        if (u < 0.7) { ctx.globalCompositeOperation = 'lighter'; spr(col, x1, y1, 20, 0.95); spr(COL.ice, x1, y1, 9, 0.9); ctx.globalCompositeOperation = 'source-over'; }
+      }
+    }
+    if (u >= 0.7) {
+      const v = (u - 0.7) / 0.6;
+      if (v < 1) ring(sx[c], sy[c], 4 + 22 * easeOut(v), col, (1 - v) * 0.9, 1.3);
+    }
+    if (a.show > 0.01) {
+      const la = Math.min(1, u * 5, (0.95 - u) * 5) * a.show;
+      a.parents.forEach((q, j) => label(D.names[q], sx[q] + (sx[q] < sx[c] ? -11 : 11), sy[q] + (j ? 11 : -11), COL.ice, la, sx[q] < sx[c]));
+      const lc = Math.min(1, (u - 0.7) * 5, (1.65 - u) * 4) * a.show;
+      label(D.names[c] + (a.ghost ? '  pending' : '  ' + xy(c)), sx[c] + 12, sy[c] + 13, col, lc, false);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+// labels only while the pace is slow enough to read them
+anims.forEach((a, i) => { const nx = anims[i + 1]; const gap = nx ? nx.s - a.s : 2000; a.show = clamp((gap - 380) / 500, 0, 1); });
+
+/* ---------- X ---------- */
+function drawX(T, now) {
+  const x = sx[XP], y = sy[XP];
+  if (T < tG[XP]) return;
+  if (T < T_X) {
+    const a = easeOut((T - tG[XP]) / 400), pulse = 0.6 + 0.4 * Math.sin(T / 300);
+    ctx.setLineDash([4, 4]); ring(x, y, 7, COL.target, a * pulse, 1.3); ctx.setLineDash([]);
+    ctx.globalAlpha = a * 0.9; ctx.fillStyle = COL.target; ctx.font = '600 11px ' + FONT_D; ctx.textBaseline = 'middle'; ctx.fillText('X ?', x + 12, y - 11); ctx.globalAlpha = 1;
+    return;
+  }
+  const t = T - T_X, a = easeOut(t / 500), pop = Math.exp(-t / 350);
+  ctx.globalCompositeOperation = 'lighter';
+  spr(COL.target, x, y, 46 + 160 * pop, 0.9); spr(COL.ice, x, y, 16 + 60 * pop, 0.95);
+  ctx.globalCompositeOperation = 'source-over';
+  ring(x, y, 6 + 260 * easeOut(t / 1400), COL.target, clamp(1 - t / 1400, 0, 1) * 0.8, 1.5);
+  ring(x, y, 6 + 140 * easeOut((t - 250) / 1400), COL.ice, t > 250 ? clamp(1 - (t - 250) / 1400, 0, 1) * 0.5 : 0, 1);
+  // crosshair out to the sector edges
+  const x0 = SX(LW / 2 - vhw), x1 = SX(LW / 2 + vhw), y0 = SY(LH / 2 - vhh), y1 = SY(LH / 2 + vhh), g = easeOut((t - 300) / 1200), R = 30;
+  ctx.strokeStyle = COL.target; ctx.lineWidth = 1; ctx.globalAlpha = 0.5 * g; ctx.beginPath();
+  ctx.moveTo(x - R, y); ctx.lineTo(x - R - (x - R - x0) * g, y); ctx.moveTo(x + R, y); ctx.lineTo(x + R + (x1 - x - R) * g, y);
+  ctx.moveTo(x, y - R); ctx.lineTo(x, y - R - (y - R - y0) * g); ctx.moveTo(x, y + R); ctx.lineTo(x, y + R + (y1 - y - R) * g);
+  ctx.stroke();
+  // reticle: two counter-rotating broken rings
+  const rot = now / 2200, rr = 22 + 26 * (1 - easeOut(t / 900));
+  ctx.lineWidth = 1.6; ctx.globalAlpha = a;
+  for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(x, y, rr, rot + k * 1.5708 + 0.25, rot + k * 1.5708 + 1.32); ctx.stroke(); }
+  ctx.lineWidth = 1; ctx.globalAlpha = a * 0.6;
+  for (let k = 0; k < 3; k++) { ctx.beginPath(); ctx.arc(x, y, rr + 8, -rot * 1.4 + k * 2.0944, -rot * 1.4 + k * 2.0944 + 1.2); ctx.stroke(); }
+  ctx.globalAlpha = 1; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 2.4, 0, 6.2832); ctx.fill();
+  // readout
+  const r = easeOut((t - 900) / 700);
+  if (r > 0) {
+    const fs = clamp(W / 34, 20, 38), left = x > W * 0.62, dir = left ? -1 : 1;
+    const ax = x + dir * (rr + 14), bx = ax + dir * 46 * r, by = y - 46 * r;
+    ctx.strokeStyle = COL.target; ctx.globalAlpha = 0.9 * r; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(ax, y - 10); ctx.lineTo(bx, by); ctx.lineTo(bx + dir * 180 * r, by); ctx.stroke();
+    const lock = t > 2300, target = POS[XP][0] + ' , ' + POS[XP][1];
+    let s = '';
+    for (let i = 0; i < target.length; i++) {
+      const ch = target[i], settle = 1100 + i * 95;
+      s += (ch < '0' || ch > '9' || t > settle) ? ch : String((Math.floor(now / 45) * 7 + i * 13) % 10);
+    }
+    ctx.textAlign = left ? 'right' : 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = '500 11px ' + FONT_D; ctx.fillStyle = COL.target; ctx.globalAlpha = r;
+    ctx.fillText(lock ? 'T A R G E T   L O C K E D' : 'R E S O L V I N G', bx + dir * 4, by - fs - 10);
+    ctx.font = '500 ' + fs.toFixed(0) + 'px ' + FONT_M; ctx.fillStyle = COL.ice;
+    ctx.fillText('X  ' + s, bx + dir * 4, by - 8);
+    ctx.textAlign = 'left';
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- HUD + transport ---------- */
+const $ = id => document.getElementById(id);
+const elFix = $('nFix'), elPen = $('nPen'), elClue = $('nClue'), elPhase = $('phase'), elCap = $('caption'), elRead = $('read'), elFill = $('fill'), elClock = $('clock'), track = $('track'), icon = $('playIcon'), btn = $('play'), tip = $('tip');
+PHASES.slice(1).forEach(p => { const m = document.createElement('div'); m.className = 'mark'; m.style.left = (p.t / TOTAL * 100) + '%'; track.appendChild(m); });
+let T = 0, playing = true, speed = 1, lastNow = 0, lastPhase = -1, lastRead = -2, cur = 0;
+function setPlaying(v) { playing = v; icon.setAttribute('d', v ? 'M3 2h4v12H3zM9 2h4v12H9z' : 'M4 2v12l10-6z'); btn.setAttribute('aria-label', v ? 'Pause' : 'Play'); }
+const seek = t => { T = clamp(t, 0, TOTAL); };
+btn.onclick = () => { if (!playing && T >= TOTAL) seek(0); setPlaying(!playing); };
+document.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => { speed = +b.dataset.speed; document.querySelectorAll('[data-speed]').forEach(o => o.setAttribute('aria-pressed', o === b)); });
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space') { if (!e.target.closest('button')) { e.preventDefault(); btn.click(); } }
+  else if (e.code === 'ArrowLeft') { const k = PHASES.filter(p => p.t < T - 600).pop(); seek(k ? k.t : 0); }
+  else if (e.code === 'ArrowRight') { const k = PHASES.find(p => p.t > T); seek(k ? k.t : TOTAL); }
+});
+{
+  let drag = false;
+  const at = e => { const r = track.getBoundingClientRect(); return clamp((e.clientX - r.left) / r.width, 0, 1) * TOTAL; };
+  track.addEventListener('pointerdown', e => { drag = true; track.setPointerCapture(e.pointerId); seek(at(e)); });
+  track.addEventListener('pointermove', e => { if (drag) seek(at(e)); });
+  track.addEventListener('pointerup', () => { drag = false; }); track.addEventListener('pointercancel', () => { drag = false; });
+}
+stage.addEventListener('mousemove', e => {
+  const b = stage.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top;
+  let best = -1, bd = 100;
+  for (let p = 0; p < NP; p++) { if (!POS[p] || T < avail(p)) continue; const d = (sx[p] - x) ** 2 + (sy[p] - y) ** 2; if (d < bd) { bd = d; best = p; } }
+  if (best < 0 || y > H - 60) { tip.style.display = 'none'; return; }
+  tip.innerHTML = `${D.names[best]} <i>${T >= tF[best] ? xy(best) : 'pending'}</i>`; tip.style.display = 'block';
+  tip.style.left = clamp(x + 14, 4, W - tip.offsetWidth - 4) + 'px'; tip.style.top = clamp(y - 30, 4, H - 30) + 'px';
+});
+stage.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+
+function hud(Tq) {
+  let nf = 0, np = 0;
+  for (let p = 0; p < NP; p++) { if (!POS[p]) continue; if (Tq >= tF[p]) nf++; else if (Tq >= tG[p]) np++; }
+  elFix.textContent = nf; elPen.textContent = np;
+  let ph = 0; PHASES.forEach((p, k) => { if (Tq >= p.t) ph = k; });
+  if (ph !== lastPhase) { lastPhase = ph; elPhase.textContent = PHASES[ph].name; elCap.textContent = PHASES[ph].text; }
+  if (cur >= anims.length || anims[cur].s > Tq) cur = 0;
+  while (cur + 1 < anims.length && anims[cur + 1].s <= Tq) cur++;
+  const on = anims[cur].s <= Tq ? cur : -1;
+  elClue.textContent = on < 0 ? 0 : usedBefore[on];
+  const key = Tq >= T_X + 1200 ? -3 : (Tq >= T_STALL && Tq < T_STALL + 3600 && (on < 0 || anims[on].s < T_STALL)) ? -4 : on;
+  if (key !== lastRead) {
+    lastRead = key;
+    elRead.innerHTML = key === -3 ? `<b>X = (${xy(XP)})</b>` : key === -4 ? 'scan complete → every remaining clue has two or three unknown points' : key < 0 ? 'reading clues…' : anims[key].text;
+  }
+  elFill.style.width = (T / TOTAL * 100) + '%';
+  elClock.textContent = (T / 1000).toFixed(1).padStart(5, '0') + ' / ' + (TOTAL / 1000).toFixed(0) + 's';
+}
+
+function frame(now) {
+  const dt = Math.min(100, now - lastNow); lastNow = now;
+  if (playing) { T += dt * speed; if (T >= TOTAL) { T = TOTAL; setPlaying(false); } }
+  const Tq = T;
+  camera(Tq);
+  ctx.clearRect(0, 0, W, H);
+  drawSectors(Tq); drawLinks(Tq); drawPoints(Tq); drawAnims(Tq); drawX(Tq, now);
+  hud(Tq);
+  requestAnimationFrame(frame);
+}
+const start = () => {
+  layout();
+  const m = /^#t(\d+)$/.exec(location.hash);
+  if (m) { seek(+m[1] * 1000); setPlaying(false); }
+  else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { seek(TOTAL); setPlaying(false); }
+  lastNow = performance.now(); requestAnimationFrame(frame);
+};
+window.addEventListener('resize', layout);
+if (document.fonts && document.fonts.load) Promise.race([Promise.all([document.fonts.load('500 12px "Chakra Petch"'), document.fonts.load('500 12px "JetBrains Mono"')]).catch(() => {}), new Promise(r => setTimeout(r, 1500))]).then(start);
+else start();
+})();
+</script>
+</body>
+</html>
